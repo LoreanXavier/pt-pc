@@ -1,0 +1,24 @@
+# Enter from the loop browser and walk past the clock with the previous hallway still resident.
+sloop 12
+sfade 1200
+sstep 15
+swait 5
+sfree
+sanchor
+gfile 0 -1.4 3 600
+gfile 0 -1.4 6.5 600
+sbrowsed 600
+sfree
+sfade
+sat f100 1
+gfile -1.0 -1.4 7.5 600
+swait 120
+sshot {shots}/red_corner.png
+swait 10
+gfile -11.0 -1.4 7.5 600
+gfile -14.2 -2.4 7.5 600
+gfile -17.5 -2.8 7.6 900
+swait 60
+sfree
+slog
+squit

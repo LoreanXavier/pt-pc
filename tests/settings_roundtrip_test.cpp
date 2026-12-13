@@ -28,7 +28,7 @@ bool Same(const pt::AppSettings& a, const pt::AppSettings& b) {
            x.letterbox == y.letterbox &&
            Near(a.input.mouse_sensitivity, b.input.mouse_sensitivity) && Near(a.input.gamepad_sensitivity, b.input.gamepad_sensitivity) &&
            Near(a.input.gamepad_dead_zone, b.input.gamepad_dead_zone) &&
-           a.input.rumble == b.input.rumble && Near(a.camera.roll, b.camera.roll) && a.camera.third_person == b.camera.third_person && a.game == b.game && Near(a.audio.volume, b.audio.volume) &&
+           a.input.rumble == b.input.rumble && Near(a.camera.roll, b.camera.roll) && a.camera.third_person == b.camera.third_person && a.game == b.game && a.extras == b.extras && Near(a.audio.volume, b.audio.volume) &&
            a.voice.device == b.voice.device && a.voice.key == b.voice.key && a.upscaling.upscaler == b.upscaling.upscaler &&
            a.upscaling.quality == b.upscaling.quality && Near(a.upscaling.scale, b.upscaling.scale) &&
            Near(a.upscaling.sharpness, b.upscaling.sharpness) && a.upscaling.dlss_model == b.upscaling.dlss_model &&
@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(dir);
     const std::filesystem::path ini = dir / "roundtrip.ini";
 
+    Check("VHS off for existing profiles", !LoadText(ini, "[extras]\nspeedrun=1\n").extras.vhs);
     Check("defaults", Same(RoundTrip(ini, {}), {}));
 
     {
@@ -117,6 +118,7 @@ int main(int argc, char** argv) {
         {"input.gamepad_dead_zone", [](auto& s) { s.input.gamepad_dead_zone = 0.25f; }},
         {"input.rumble", [](auto& s) { s.input.rumble = false; }},
         {"camera.roll", [](auto& s) { s.camera.roll = 0.0f; }},
+        {"extras.vhs", [](auto& s) { s.extras.vhs = true; }},
         {"camera.third_person", [](auto& s) { s.camera.third_person = true; }},
         {"game.game_plus", [](auto& s) { s.game.game_plus = false; }},
         {"audio.volume", [](auto& s) { s.audio.volume = 1.7f; }},

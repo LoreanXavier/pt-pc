@@ -48,6 +48,23 @@ SCENARIOS = {
         ],
         "forbid": [(r"startup:", r"zzz never", r"enhanced textures|texture preparation|pause menu opened|frozen in the background")],
     },
+    # Time the clock trap on an actual walk into f100. Starting on f100 loads maze A during boot.
+    # Optional because VFX preparation time is machine dependent. Run several times on an idle GPU.
+    "red_corridor": {
+        "optional": True,
+        "frames": 6000,
+        "args": ["--render-all", "--audio-offline", "--no-mods"],
+        "route": ["red_corridor"],
+        "expect": [
+            r"loop browser: selected f100",
+            r"floor: NextFloor f090 -> f100",
+            r"maze_A[.]fpk loaded as next .*current:endDoor",
+            r"floor: NextFloor f100 -> f110",
+            r"game: stopped .*floor f110",
+            r"exit: code 0",
+        ],
+        "forbid": [(r"maze_A[.]fpk loaded as next", r"floor: NextFloor f100 -> f110", r"vfx: prepare took [1-9][0-9]{2,}[.]")],
+    },
     "full": {
         "start_floor": None,
         "frames": 90000,

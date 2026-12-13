@@ -241,6 +241,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","Ne od začátku"},
     {"pc_speedrun_start_room","Úvodní místnost"},
     {"pc_speedrun_loop","Smyčka {1}"},
+    {"pc_vhs","Filtr VHS"},
+    {"pc_note_vhs","Přidá zrnění, jemné rozpíjení barev a rušení u spodního okraje jako na staré kazetě VHS."},
     {"pc_third_person","Pohled z třetí osoby (experiment)"},
     {"pc_note_third_person","Experimentální funkce, která v originále není: kamera sleduje postavu přes rameno. Přiblížení a cutscény vrátí pohled z první osoby; události probíhají stejně jako z první osoby."},
     {"pc_game_plus","Game+"},

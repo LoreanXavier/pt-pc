@@ -221,6 +221,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","最初からではありません"},
     {"pc_speedrun_start_room","最初の部屋"},
     {"pc_speedrun_loop","ループ{1}"},
+    {"pc_vhs","VHSフィルター"},
+    {"pc_note_vhs","古いビデオテープのように、映像にざらつきやわずかな色にじみ、画面下部のノイズを加えます。"},
     {"pc_third_person","三人称視点（実験的）"},
     {"pc_note_third_person","実験的な機能で、オリジナルにはありません。カメラが肩越しにプレイヤーを追います。ズームとムービーでは一人称に戻り、イベントは一人称と同じように起こります。"},
     {"pc_game_plus","Game+"},

@@ -299,15 +299,20 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
         push.f1 = glm::vec4(0.0f);
         run(screen_fx_, push);
     }
+    push.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
+    push.f0 = glm::vec4(distortion && !hdr_sharpen ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    push.f1 = glm::vec4(graphics.clarity, graphics.deband ? 1.0f : 0.0f, hdr_sharpen ? 1.0f : 0.0f, 0.0f);
+    if (vhs) {
+        run(screen_fx_, push);
+        push.ids.x = ldr_index(current);
+        push.ids.y = static_cast<uint32_t>(tape_time_ * 30.0);
+    }
     RenderTarget output;
     output.image = renderer_->SceneColor();
     output.layout = gpu::Layout::ColorAttachment;
     cmd.UseTargets({{&output, gpu::Layout::ColorAttachment}, {&depth_, gpu::Layout::DepthReadOnly}});
     cmd.BeginPass(output_extent_, {{&output, false, {}}});
-    push.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
-    push.f0 = glm::vec4(distortion && !hdr_sharpen ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
-    push.f1 = glm::vec4(graphics.clarity, graphics.deband ? 1.0f : 0.0f, hdr_sharpen ? 1.0f : 0.0f, 0.0f);
-    Fullscreen(cmd, screen_fx_, push);
+    Fullscreen(cmd, vhs ? vhs_filter_ : screen_fx_, push);
     renderer_->grain[0] = grain ? 1.0f : 0.0f;
     renderer_->grain[1] = screen.grain_alt ? 1.0f : 0.0f;
     renderer_->grain[2] = screen.grain_strength * graphics.film_grain;

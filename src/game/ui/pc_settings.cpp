@@ -586,6 +586,8 @@ constexpr Entry kTexts[] = {
     {"pc_note_freecam", {"Fly the camera away from the player (F6). {kb}{rise} {sink}{/kb}{pad}The triggers{/pad} rise and sink, {kb}{fast}{/kb}{pad}L3{/pad} is faster. {pause} ends it."}},
     {"pc_photo_mode", {"Photo mode"}},
     {"pc_note_photo_mode", {"Pause and frame a shot with the free camera (F7). {photo} saves to Pictures/PT Photos, {hide} hides the panel."}},
+    {"pc_vhs", {"VHS filter"}},
+    {"pc_note_vhs", {"Adds grain, soft colour bleed and tracking noise along the bottom, like an old VHS tape."}},
     {"pc_third_person", {"Third person (experimental)"}},
     {"pc_note_third_person", {"Experimental, not in the original: the camera follows the player over the shoulder. The zoom and the cutscenes return to first person; events play out as in first person."}},
     {"pc_game_plus", {"Game+"}},

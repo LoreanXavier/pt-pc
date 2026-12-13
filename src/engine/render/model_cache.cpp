@@ -500,7 +500,7 @@ const ModelEntry* ModelCache::Load(const std::string& path, const std::string& k
     entry.bone_parents = model.bone_parent;
     entry.bone_bind_world = model.bone_world;
     entry.skinned = skinned && !model.bone_names.empty();
-    entry.mesh = scene_.Upload(model.mesh);
+    entry.mesh = scene_.Upload(model.mesh, parsed && stage_scope_ > 0 && !entry.skinned);
     if (entry.mesh) {
         entry.mesh->skinned = entry.skinned;
     }

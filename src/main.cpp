@@ -3079,6 +3079,7 @@ public:
             photo.enabled = app_.window != nullptr && !app_.xr;
             extras.rows.push_back(std::move(photo));
             extras.rows.push_back(Row(kThirdPerson, "pc_third_person", OffOn(), game_.ThirdPerson() ? 1 : 0, "pc_note_third_person"));
+            extras.rows.push_back(Row(kVhs, "pc_vhs", OffOn(), app_.settings.extras.vhs ? 1 : 0, "pc_note_vhs"));
             if (game_.GamePlus()) {
                 extras.rows.push_back(Row(kGamePlus, "pc_game_plus", OffOn(), app_.settings.game.game_plus ? 1 : 0, "pc_note_game_plus"));
             }
@@ -4021,6 +4022,12 @@ public:
         switch (id) {
         case kMicMonitor:
             app_.microphone_monitor = value == 1;
+            return;
+        case kVhs:
+            s.extras.vhs = value == 1;
+            app_.scene.vhs = s.extras.vhs;
+            pt::LogInfo("VHS filter: {}", s.extras.vhs ? "on" : "off");
+            Save();
             return;
         case kSpeedrun:
             s.extras.speedrun = std::clamp(value, 0, 2);
@@ -5213,7 +5220,7 @@ private:
         kBloom,kFlareStrength,kLensGhosts,kDepthOfField,kMotionBlur,kMotionBlurStrength,kFilmGrain,kFilmGrainType,kClarity,kLensDistortion,kLetterbox,
         kMods,
         kLoopBrowser, kExtras, kFreecam, kPhotoMode, kStreetWalk, kStreetRestart, kStreetLeave, kStreetSurvival, kSurvival, kLoopNight,
-        kNightNormal, kNightHard, kNightNightmare, kNightInsanity, kNightDaily, kNightContinueNormal, kNightContinueHard, kNightContinueNightmare, kNightContinueInsanity, kNightFinish, kNightTorch, kNightArmory, kPromoPlay, kPromoLater, kArmoryBalance, kArmoryWeapon, kArmoryFilter, kArmorySkin, kArmoryAction, kArmoryApplyAll, kArmoryReload, kArmoryTorch, kArmoryTorchAction, kLoopLock, kThirdPerson, kGamePlus, kNgPlusState, kSpeedrun, kLiveSplit, kRunMenu, kRunReal, kRunGame, kRunBest,
+        kNightNormal, kNightHard, kNightNightmare, kNightInsanity, kNightDaily, kNightContinueNormal, kNightContinueHard, kNightContinueNightmare, kNightContinueInsanity, kNightFinish, kNightTorch, kNightArmory, kPromoPlay, kPromoLater, kArmoryBalance, kArmoryWeapon, kArmoryFilter, kArmorySkin, kArmoryAction, kArmoryApplyAll, kArmoryReload, kArmoryTorch, kArmoryTorchAction, kLoopLock, kThirdPerson, kVhs, kGamePlus, kNgPlusState, kSpeedrun, kLiveSplit, kRunMenu, kRunReal, kRunGame, kRunBest,
         kArchive, kArchiveLock,
         kVr, kVrMode, kVrFlashlight, kVrTurn, kVrHeight, kVrWorldScale,
         kAccessibility, kSoundCaptions, kSubtitleSize, kSubtitleBg, kReducedFlashing, kHouseSprint, kSprintMode, kZoomMode, kFpsCounter, kSupportPrompts, kGyro, kGyroSensitivity, kGyroCalibrate, kFieldOfView,
@@ -7090,6 +7097,8 @@ int RunGame(App& app, pt::Vfs& vfs) {
         return 1;
     }
     pt::boot::Phase("game data");
+    app.scene.vhs = app.settings.extras.vhs;
+    if (app.scene.vhs) pt::LogInfo("VHS filter: on");
     game.Speedrun().SetMode(app.settings.extras.speedrun);
     if (!app.settings_path.empty()) game.Speedrun().SetRecordDirectory(std::filesystem::absolute(app.settings_path).parent_path());
     app.livesplit.Configure(app.settings.extras.livesplit, app.settings.extras.livesplit_host, app.settings.extras.livesplit_port);
@@ -7153,7 +7162,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
     pt::LogInfo("startup: game UI");
     const bool ui_ready = ui.Init(app.renderer, app.textures, vfs);
     ui.SetSurvivalVisionDirectory(pt::os::PathToUtf8(SurvivalVisionDirectory()));
-    static constexpr const char* kDiscordClientId = "1559538474065993750";
+    static constexpr const char* kDiscordClientId = "1577628379216355358";
     const char* discord_id_env = std::getenv("PT_DISCORD_CLIENT_ID");
     const std::string discord_id = discord_id_env && *discord_id_env ? discord_id_env : kDiscordClientId;
     const bool presence_on = app.window && !options.vr && options.input_script.empty() && app.settings.network.discord_presence && !discord_id.empty();
@@ -7262,6 +7271,13 @@ int RunGame(App& app, pt::Vfs& vfs) {
         }
     }
     std::unique_ptr<pt::VoiceRecognizer> recognizer;
+    const auto voice_loading = [&recognizer] {
+        return recognizer && recognizer->GetState() == pt::VoiceRecognizer::State::Loading;
+    };
+    bool tools_scan_pending = false;
+#ifdef _WIN32
+    bool present_filter_pending = false;
+#endif
     pt::Microphone microphone;
     std::string active_microphone_device;
     bool previous_microphone_test = false;
@@ -9297,12 +9313,16 @@ int RunGame(App& app, pt::Vfs& vfs) {
             }
 #ifdef _WIN32
             static bool present_filter_logged = false;
-            if (!present_filter_logged && app.window && (frame % 600 == 0 || frame < 2) && GetModuleHandleW(L"NvPresent64.dll")) {
-                present_filter_logged = true;
-                pt::LogInfo("nvidia: NvPresent64.dll is in the process (frame {}): a driver present filter is on (RTX HDR, RTX Dynamic "
-                            "Vibrance or Smooth Motion); with RTX HDR the driver tone maps the game's SDR picture again. The game's own "
-                            "HDR output is Display > HDR",
-                            frame);
+            if (!present_filter_logged && app.window && (frame % 600 == 0 || frame < 2)) present_filter_pending = true;
+            if (present_filter_pending && !voice_loading()) {
+                present_filter_pending = false;
+                if (GetModuleHandleW(L"NvPresent64.dll")) {
+                    present_filter_logged = true;
+                    pt::LogInfo("nvidia: NvPresent64.dll is in the process (frame {}): a driver present filter is on (RTX HDR, RTX Dynamic "
+                                "Vibrance or Smooth Motion); with RTX HDR the driver tone maps the game's SDR picture again. The game's own "
+                                "HDR output is Display > HDR",
+                                frame);
+                }
             }
 #endif
             {
@@ -9506,7 +9526,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
                             app.settings.upscaling.quality, app.settings.upscaling.frame_generation,
                             app.settings.display.vsync ? "on" : "off", app.settings.display.fps_limit, game.Floor().CurrentFloorName(),
                             ui_ready && ui.MenuOpen() ? ", menu open" : "", frozen_note, cpu_status.empty() ? "" : "; ", cpu_status);
-                ScanThirdPartyTools();
+                tools_scan_pending = true;
                 status_start = status_now;
                 status_frames = 0;
                 status_gpu = 0.0;
@@ -9514,6 +9534,10 @@ int RunGame(App& app, pt::Vfs& vfs) {
                 status_light = {};
                 status_rt = {};
                 status_path = {};
+            }
+            if (tools_scan_pending && !voice_loading()) {
+                ScanThirdPartyTools();
+                tools_scan_pending = false;
             }
         }
         if (app.window && !vr) {

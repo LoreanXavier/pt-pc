@@ -113,6 +113,7 @@ Display and image
   fringing. Each one can go back to the PS4 setting on its own.
 
 Extras
+- **VHS filter** in PC settings > Extras adds soft edges, colour bleed and tracking noise along the bottom of the picture.
 - Photo mode (F7): pause, fly the camera, adjust focal length, focus, aperture, exposure and roll, choose an aspect
   crop and color filter, then save at native resolution or 4K (3840 pixels on the long edge) to Pictures/PT Photos.
 - Free camera (F6).

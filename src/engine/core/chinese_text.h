@@ -241,6 +241,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","不是从头开始"},
     {"pc_speedrun_start_room","起始房间"},
     {"pc_speedrun_loop","循环 {1}"},
+    {"pc_vhs","VHS 滤镜"},
+    {"pc_note_vhs","为画面添加颗粒感、轻微的色彩渗漏和底部杂波，模拟老式 VHS 录像带的效果。"},
     {"pc_third_person","第三人称（实验性）"},
     {"pc_note_third_person","实验性功能，原版没有：镜头从肩后跟随玩家。缩放和过场动画时切回第一人称；事件的发生与第一人称完全相同。"},
     {"pc_game_plus","Game+"},

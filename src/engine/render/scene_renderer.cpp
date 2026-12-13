@@ -17,6 +17,7 @@
 #include "engine/assets/ftex.h"
 #include "engine/core/log.h"
 #include "engine/fs/vfs.h"
+#include "engine/platform/os.h"
 
 namespace pt {
 namespace {
@@ -483,6 +484,8 @@ bool SceneRenderer::CreatePipelines() {
     post.fragment = "screen_fx.frag";
     post.colors = {renderer_->SceneColorFormat()};
     screen_fx_ = gpu_->CreateGraphicsPipeline(post);
+    post.fragment = "vhs.frag";
+    vhs_filter_ = gpu_->CreateGraphicsPipeline(post);
     post.fragment = "debug.frag";
     debug_ = gpu_->CreateGraphicsPipeline(post);
     post.fragment = "subliminal_string.frag";
@@ -522,7 +525,7 @@ bool SceneRenderer::CreatePipelines() {
     const gpu::PipelineHandle all[] = {gbuffer_, decal_, shadow_pipeline_, probe_, probe_resolve_, light_, compose_, forward_, forward_emissive_, forward_glow_, luminance_, bright_,
                               reflect_colour_, kawase_, bloom_add_, kawase_sum_, gaussian_, tonemap_, fxaa_, dof_ratio_, dof_down_, dof_blur_, dof_blend_,
                               dof_layers_, dof_gather_, dof_merge_, mb_velocity_,
-                              mb_tile_pipeline_, mb_bake_pipeline_, mb_mcguire_, mb_composite_, mb_decode_, velocity_pipeline_, fsblur_, banding_, screen_fx_,
+                              mb_tile_pipeline_, mb_bake_pipeline_, mb_mcguire_, mb_composite_, mb_decode_, velocity_pipeline_, fsblur_, banding_, screen_fx_, vhs_filter_,
                               debug_, occlusion_, occlusion_blur_, reflect_make_, reflect_blend_, vfx_composite_, vfx_depth_down_, mirror_temporal_pipeline_,
                               reflect_layer_pipeline_, reflect_temporal_pipeline_, subliminal_string_, backdrop_, date_resolve_, date_resolve_out_};
     for (gpu::PipelineHandle p : all) {
@@ -560,7 +563,7 @@ void SceneRenderer::DestroyPipelines() {
                          &reflect_colour_, &kawase_, &bloom_add_, &kawase_sum_, &gaussian_, &tonemap_, &fxaa_, &dof_ratio_, &dof_down_, &dof_blur_, &dof_blend_,
                          &dof_layers_, &dof_gather_, &dof_merge_,
                          &mb_velocity_, &mb_tile_pipeline_, &mb_bake_pipeline_, &mb_mcguire_, &mb_composite_, &mb_decode_, &velocity_pipeline_, &fsblur_,
-                         &banding_, &screen_fx_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_,
+                         &banding_, &screen_fx_, &vhs_filter_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_,
                          &mirror_temporal_pipeline_, &reflect_layer_pipeline_, &reflect_temporal_pipeline_, &subliminal_string_, &backdrop_,
                          &date_resolve_, &date_resolve_out_};
     for (gpu::PipelineHandle* p : all) {
@@ -1289,7 +1292,7 @@ void SceneRenderer::UpdateColorLut(const ScreenSettings& screen) {
     }
 }
 
-std::unique_ptr<GpuMesh> SceneRenderer::Upload(const MeshData& data) {
+std::unique_ptr<GpuMesh> SceneRenderer::Upload(const MeshData& data, bool prefetched_stage_mesh) {
     const vk::AllocTag tag("meshes");
     auto mesh = std::make_unique<GpuMesh>();
     mesh->name = data.name;
@@ -1312,6 +1315,25 @@ std::unique_ptr<GpuMesh> SceneRenderer::Upload(const MeshData& data) {
         gpu_->DestroyBuffer(mesh->vertices);
         gpu_->DestroyBuffer(mesh->indices);
         return nullptr;
+    }
+    static const bool wait_for_meshes = os::GetEnv("PT_MESH_UPLOAD_WAIT") == "1";
+    if (prefetched_stage_mesh && !wait_for_meshes) {
+        gpu::BufferResource staging;
+        const uint64_t size = vertex_bytes + index_bytes;
+        if (MakeBuffer(staging, size, gpu::BufferUsage::TransferSrc, true)) {
+            std::memcpy(staging.mapped, data.vertices.data(), vertex_bytes);
+            std::memcpy(static_cast<uint8_t*>(staging.mapped) + vertex_bytes, data.indices.data(), index_bytes);
+            gpu_->FlushMapped(staging, 0, size);
+            gpu_->SubmitDeferred([&](gpu::CommandList& list) {
+                list.CopyBuffer(staging, 0, mesh->vertices, 0, vertex_bytes);
+                list.CopyBuffer(staging, vertex_bytes, mesh->indices, 0, index_bytes);
+                for (auto buffer : {mesh->vertices.buffer, mesh->indices.buffer}) {
+                    list.BufferBarrier(buffer, gpu::PipelineStage::Transfer, gpu::Bits(gpu::Access::TransferWrite),
+                                       gpu::PipelineStage::AllCommands, gpu::Bits(gpu::Access::MemoryRead));
+                }
+            }, staging);
+            return mesh;
+        }
     }
     if (!gpu::UploadBuffer(*gpu_, mesh->vertices, data.vertices.data(), vertex_bytes) ||
         !gpu::UploadBuffer(*gpu_, mesh->indices, data.indices.data(), index_bytes)) {

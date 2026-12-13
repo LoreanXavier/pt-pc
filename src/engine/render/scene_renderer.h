@@ -190,7 +190,7 @@ public:
     void Shutdown();
     bool LoadResources(Vfs& vfs);
 
-    std::unique_ptr<GpuMesh> Upload(const MeshData& data);
+    std::unique_ptr<GpuMesh> Upload(const MeshData& data, bool prefetched_stage_mesh = false);
     void Destroy(GpuMesh& mesh);
     vk::Context& Context();
     gpu::Device& Gpu() { return *gpu_; }
@@ -211,6 +211,7 @@ public:
     void SetMotionReference(const Camera& previous, float interval, bool history);
     void AdvanceTime(float seconds) {
         pending_time_ += seconds;
+        if (vhs) tape_time_ += seconds;
         timed_ = true;
     }
 
@@ -218,6 +219,7 @@ public:
     DebugView debug_view = DebugView::Lit;
     RenderToggles toggles;
     AppSettings::Graphics graphics;
+    bool vhs = false;
     bool original_look = false;
     static constexpr gpu::Format kHdrTargetFormat = gpu::Format::R16G16B16A16Sfloat;
     static constexpr gpu::Format kDepthTargetFormat = gpu::Format::D32Sfloat;
@@ -470,6 +472,7 @@ private:
     glm::vec3 last_eye_{0.0f};
     DominantLightState dominant_;
     float pending_time_ = 0.0f;
+    double tape_time_ = 0.0;
     bool timed_ = false;
     bool has_last_eye_ = false;
     uint32_t last_timed_slot_ = Renderer::kFramesInFlight;
@@ -604,6 +607,7 @@ private:
     gpu::PipelineHandle fsblur_;
     gpu::PipelineHandle banding_;
     gpu::PipelineHandle screen_fx_;
+    gpu::PipelineHandle vhs_filter_;
     gpu::PipelineHandle subliminal_string_;
     gpu::PipelineHandle backdrop_;
     gpu::PipelineHandle debug_;

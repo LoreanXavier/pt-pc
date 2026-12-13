@@ -253,6 +253,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","Nie od początku"},
     {"pc_speedrun_start_room","Pokój startowy"},
     {"pc_speedrun_loop","Pętla {1}"},
+    {"pc_vhs","Filtr VHS"},
+    {"pc_note_vhs","Dodaje ziarno, lekkie rozmycie kolorów i zakłócenia u dołu obrazu jak na starej kasecie VHS."},
     {"pc_third_person","Widok zza pleców (eksperymentalny)"},
     {"pc_note_third_person","Funkcja eksperymentalna, nieobecna w oryginale: kamera umieszczona jest za ramieniem postaci. Zbliżenie i przerywniki filmowe tymczasowo przywracają widok z pierwszej osoby; rozgrywka przebiega identycznie."},
     {"pc_game_plus","Game+"},

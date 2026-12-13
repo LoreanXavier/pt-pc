@@ -465,6 +465,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","Baştan değil"},
     {"pc_speedrun_start_room","Başlangıç odası"},
     {"pc_speedrun_loop","Döngü {1}"},
+    {"pc_vhs","VHS filtresi"},
+    {"pc_note_vhs","Eski bir VHS kaset gibi görüntüye kumlanma, hafif renk taşması ve alt kenarda parazit ekler."},
     {"pc_third_person","Üçüncü şahıs (deneysel)"},
     {"pc_note_third_person","Deneysel, orijinalde yok: kamera seni omzunun arkasından takip eder. Yakınlaştırma ve ara sahneler birinci şahsa döner; olaylar birinci şahıstaki gibi gerçekleşir."},
     {"pc_game_plus","Game+"},

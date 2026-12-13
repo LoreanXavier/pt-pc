@@ -221,6 +221,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","Não desde o início"},
     {"pc_speedrun_start_room","Sala inicial"},
     {"pc_speedrun_loop","Loop {1}"},
+    {"pc_vhs","Filtro VHS"},
+    {"pc_note_vhs","Adiciona granulação, um leve vazamento de cores e ruído na parte de baixo da imagem, como numa fita VHS antiga."},
     {"pc_third_person","Terceira pessoa (experimental)"},
     {"pc_note_third_person","Experimental, não existe no original: a câmera acompanha o jogador por trás do ombro. O zoom e as cenas voltam à primeira pessoa; os eventos acontecem como em primeira pessoa."},
     {"pc_game_plus","Game+"},

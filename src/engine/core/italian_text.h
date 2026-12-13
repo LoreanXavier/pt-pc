@@ -221,6 +221,8 @@ inline constexpr Text kMenu[] = {
     {"pc_speedrun_partial","Non dall'inizio"},
     {"pc_speedrun_start_room","Stanza iniziale"},
     {"pc_speedrun_loop","Ciclo {1}"},
+    {"pc_vhs","Filtro VHS"},
+    {"pc_note_vhs","Aggiunge grana, lievi sbavature di colore e disturbi sul bordo inferiore, come in una vecchia videocassetta VHS."},
     {"pc_third_person","Terza persona (sperimentale)"},
     {"pc_note_third_person","Sperimentale, non presente nell'originale: la visuale segue il giocatore da dietro la spalla. Lo zoom e i filmati tornano in prima persona; gli eventi si svolgono come in prima persona."},
     {"pc_game_plus","Game+"},

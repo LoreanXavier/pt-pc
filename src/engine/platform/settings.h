@@ -150,6 +150,7 @@ struct AppSettings {
         bool operator==(const Crosshair&) const = default;
     } crosshair;
     struct Extras {
+        bool vhs = false;
         int speedrun = 0;
         bool livesplit = false;
         std::string livesplit_host = "127.0.0.1";

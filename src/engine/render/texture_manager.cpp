@@ -503,7 +503,9 @@ uint32_t TextureManager::LoadFox(const QarArchive& qar, const std::string& path,
     bool read = false;
     if (auto it = decoding_.find(stem); it != decoding_.end() && !raw) {
         if (auto job = decode_jobs_.find(stem); job != decode_jobs_.end()) {
-            job->second->Wait();
+            if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+                job->second->Wait();
+            }
             decode_jobs_.erase(job);
         }
         const std::shared_ptr<FtexTexture> decoded = it->second.get();
