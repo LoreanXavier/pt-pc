@@ -1,0 +1,14 @@
+# Game+ switched off in the PC settings in the middle of a loop: it applies as the loop is left
+sui menu pc
+swait 60
+sui menukey tabprev
+swait 40
+sexpect pcvalue pc_game_plus 1
+sui pcset pc_game_plus 0
+swait 4
+sexpect pcvalue pc_game_plus 0
+sui menukey back
+swait 60
+sui menukey close
+swait 90
+sexpect menu 0

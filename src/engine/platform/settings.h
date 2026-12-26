@@ -196,6 +196,8 @@ struct AppSettings {
         uint32_t loops_reached = 0;
         bool game_finished = false;
         bool night_unlocked = false;
+        bool loops_locked = false;
+        bool concept_checked = false;
         bool survival_announced = false;
         std::string archive;
         int archive_backfill = 0;

@@ -2940,9 +2940,12 @@ public:
         if (page_ == kArchiveListPage) return ArchiveListSections();
         if (page_ == kLoopPage) {
             pt::game::PcSettingSection loops{"pc_loop_choose", 0, {}};
-            for (int i = 0; i < static_cast<int>(pt::game::kBrowseLoops.size()); ++i) {
-                const bool unlocked = LoopUnlocked(i) && (i != pt::game::kBrowseConcept || game_.ConceptAvailable());
-                const char* note = !unlocked                          ? "pc_note_loop_locked"
+            for (int row_index = 0; row_index < static_cast<int>(pt::game::kBrowseLoops.size()); ++row_index) {
+                const int i = pt::game::BrowseIndexOfRow(row_index);
+                if (!game_.BrowseListed(i)) continue;
+                const bool unlocked = LoopUnlocked(i);
+                const char* note = !unlocked && i == pt::game::kBrowseConcept ? "pc_note_loop_concept_locked"
+                                   : !unlocked                         ? "pc_note_loop_locked"
                                    : i == 0                            ? "pc_note_loop_opening"
                                    : i == pt::game::kBrowseEnding      ? "pc_note_loop_ending"
                                    : i == pt::game::kBrowseStreet      ? "pc_note_loop_street"
@@ -3099,11 +3102,13 @@ public:
             extras.rows.push_back(std::move(photo));
             extras.rows.push_back(Row(kThirdPerson, "pc_third_person", OffOn(), game_.ThirdPerson() ? 1 : 0, "pc_note_third_person"));
             extras.rows.push_back(Row(kVhs, "pc_vhs", OffOn(), app_.settings.extras.vhs ? 1 : 0, "pc_note_vhs"));
-            if (game_.GamePlus()) {
+            if (game_.GamePlus() || game_.GameFinished()) {
                 extras.rows.push_back(Row(kGamePlus, "pc_game_plus", OffOn(), app_.settings.game.game_plus ? 1 : 0, "pc_note_game_plus"));
             }
             auto ng_state = Row(kNgPlusState, "pc_ng_plus_state", {ng_finished ? std::string("pc_ng_plus_finished") : ng_run}, 0,
-                                ng_finished ? "pc_note_ng_plus_finished" : "pc_note_ng_plus_state");
+                                ng_finished ? "pc_note_ng_plus_finished"
+                                : game_.GamePlus() && !app_.settings.game.game_plus ? "pc_note_ng_plus_off"
+                                                                                    : "pc_note_ng_plus_state");
             ng_state.wrap = false;
             extras.rows.push_back(std::move(ng_state));
             extras.rows.push_back(Row(kSpeedrun, "pc_speedrun", {"pc_off", "pc_speedrun_real_time", "pc_speedrun_game_time"},
@@ -4894,7 +4899,12 @@ public:
         if (id == kLoopLock) {
             game_.SetBrowseUnlocks(0, false);
             game_.SetNightUnlocked(false);
-            app_.settings.progress = {};
+            auto& progress = app_.settings.progress;
+            progress.loops_reached = 0;
+            progress.game_finished = false;
+            progress.night_unlocked = false;
+            progress.survival_announced = false;
+            progress.loops_locked = true;
             Save();
             pt::LogInfo("loop browser: unlocks cleared from the Extras page");
         }
@@ -8635,7 +8645,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
             save_progress_read = true;
             auto& progress = app.settings.progress;
             bool changed = false;
-            if (game.GamePlus() && !progress.game_finished) {
+            if (game.GamePlus() && !progress.game_finished && !progress.loops_locked) {
                 progress.game_finished = true;
                 progress.loops_reached = pt::game::kBrowseFinishedOnce;
                 game.SetBrowseUnlocks(progress.loops_reached, true);
@@ -8654,10 +8664,20 @@ int RunGame(App& app, pt::Vfs& vfs) {
                 progress.night_unlocked = true;
                 changed = true;
             }
-            if (progress.game_finished && (game.NightUnlocked() || game.Finishes() >= static_cast<uint32_t>(pt::game::Game::kTierSurvival)) &&
-                !(game.BrowseReached() & (1u << pt::game::kBrowseConcept))) {
+            const bool ng3_finished = game.NightUnlocked() || game.Finishes() >= static_cast<uint32_t>(pt::game::Game::kTierSurvival);
+            constexpr uint32_t kConceptBit = 1u << pt::game::kBrowseConcept;
+            if (progress.game_finished && ng3_finished && !(game.BrowseReached() & kConceptBit)) {
                 game.NoteBrowseReached(pt::game::kBrowseConcept);
                 progress.loops_reached = game.BrowseReached();
+                changed = true;
+            }
+            if (!progress.concept_checked) {
+                if (!ng3_finished && game.Finishes() > 0 && (game.BrowseReached() & kConceptBit)) {
+                    game.SetBrowseUnlocks(game.BrowseReached() & ~kConceptBit, progress.game_finished);
+                    progress.loops_reached = game.BrowseReached();
+                    pt::LogInfo("loop browser: the concept entry locks again until New Game+ 3 is finished");
+                }
+                progress.concept_checked = true;
                 changed = true;
             }
             if (changed) {
@@ -8674,6 +8694,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
             archive_seen = game.ArchiveGeneration();
             app.settings.progress.loops_reached = game.BrowseReached();
             app.settings.progress.game_finished = game.GameFinished();
+            if (game.GameFinished()) app.settings.progress.loops_locked = false;
             if (game.NightUnlockKept() && !app.settings.progress.night_unlocked && !app.settings_path.empty()) {
                 pt::LogInfo("loop browser: the survival night's unlock written to pt.ini ([progress] night_unlocked = 1)");
             }

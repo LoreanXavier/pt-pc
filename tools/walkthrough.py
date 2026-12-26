@@ -1492,11 +1492,14 @@ SCENARIOS = {
             r"stage: .*ending\.fpk",
             r"demo: gc_p06_010_final finished at frame",
             r"game\+: finish 4 counted",
+            r"loop browser: pc_loop_concept reached in play, its entry unlocks",
             r"save: slot \d+ written \(floor f000, .* finishes 4\)",
             r"controller: step 28 -> 33",
         ],
         "forbid": [
             *CONCEPT_LIVE_FORBID,
+            # the loop browser's entry waits for the finish, being in the loop does not open it
+            (r"startup:", r"game\+: finish 4 counted", r"pc_loop_concept reached in play"),
             (r"save: loaded floor f120", r"demo: gc_p06_010_final finished at frame", r"game\+: finish \d+ counted"),
             (r"game\+: finish 4 counted", r"game: stopped", r"game\+: finish (?!4 )\d+ counted"),
         ],
@@ -1708,6 +1711,44 @@ SCENARIOS = {
             (r"startup:", r"game: stopped", r"started Concept Movie loop"),
         ],
     } for tier in (2, 4)},
+    # Game+ switched off: in the last loop of New Game+ 3 its door leads to the original ending; a save made in the concept loop goes
+    # back to the last loop at the next start.
+    "concept_ng3_switched_off": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": {"PT_Save_Data0": CONCEPT_NG3_SAVE},
+        "work_files": {"pt.ini": b"[game]\ngame_plus = 1\n[progress]\ngame_finished = 1\nloops_reached = 3ffff\n"},
+        "frames": 30000,
+        "args": ["--audio-offline"],
+        "route": ["start", "f160", "gameplus_switch_off", "exit"],
+        "expect": [
+            r"floor: NextFloor f160 -> ending",
+            r"game\+: setting off from this loop",
+            r"controller: ChangeGameStep\(GotoEnding\)",
+            r"stage: .*ending\.fpk",
+        ],
+        "forbid": [(r"startup:", r"zzz never", r"started Concept Movie loop|exit door opens into the TGS")],
+    },
+    "concept_save_switched_off": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": {"PT_Save_Data0": CONCEPT_NG3_SAVE.replace(b"f120" + bytes(4), b"concept" + bytes(1))},
+        "work_files": {"pt.ini": b"[game]\ngame_plus = 0\n[progress]\ngame_finished = 1\nloops_reached = 3ffff\n"},
+        "frames": 30000,
+        "args": ["--audio-offline"],
+        "route": ["start", "f160", "exit"],
+        "expect": [
+            r"save: loaded floor concept \(game\+ 1, finishes 3\)",
+            r"falling back to f160",
+            r"floor: NextFloor f160 -> ending",
+            r"stage: .*ending\.fpk",
+        ],
+        "forbid": [(r"startup:", r"zzz never", r"started Concept Movie loop")],
+    },
     # The loop browser's concept entry in the release game: a save finished four times (New Game+ 3 done before 1.1.4) and a profile
     # with the night unlocked whose save was reset both open it without another run; three finishes leave it locked.
     **{f"concept_browser_{name}": {

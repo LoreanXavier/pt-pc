@@ -30,6 +30,9 @@ inline constexpr std::array<BrowseLoop, 19> kBrowseLoops{{
 inline constexpr int kBrowseEnding = 16;
 inline constexpr int kBrowseStreet = 17;
 inline constexpr int kBrowseConcept = 18;
+inline constexpr int BrowseIndexOfRow(int row) {
+    return row < kBrowseEnding ? row : row == kBrowseEnding ? kBrowseConcept : row - 1;
+}
 inline constexpr uint32_t kBrowseFinishedOnce = (1u << kBrowseConcept) - 1u;
 inline constexpr int BrowseIndexOf(std::string_view floor, int pass) {
     if (floor == "f050") return pass >= 2 ? 8 : 7;

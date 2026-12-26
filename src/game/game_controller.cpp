@@ -164,12 +164,12 @@ void GameController::RunStep(int step) {
             return;
         }
         if (g.Floor().IsCurrentFloorName("concept")) {
-            if (g.ConceptAvailable()) {
+            if (g.ConceptAvailable() && (g.GamePlusSetting() || !g.Config().start_floor.empty())) {
                 g.SetConceptFromNg3(g.Config().start_floor.empty());
                 SetStep(34);
                 return;
             }
-            LogWarn("controller: saved/requested floor 'concept' but local concept content is absent; falling back to f160");
+            LogWarn("controller: saved/requested floor 'concept' but Game+ is off or its content is absent; falling back to f160");
             g.Floor().SetFloorLevel("f160");
         }
         SetStep(2);

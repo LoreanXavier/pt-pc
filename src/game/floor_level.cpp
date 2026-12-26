@@ -127,13 +127,13 @@ void FloorLevel::NextFloor() {
         ++loop_count_;
     }
     LogInfo("floor: NextFloor {} -> {} (loop {})", current, CurrentFloorName(), loop_count_);
+    game_.LatchGamePlus();
     if (current != "ending" && CurrentFloorName() == "ending") {
         if (!game_.OpenConceptExit()) game_.OpenNightExit();
     }
     if (ModLua* mods = game_.ModScripts()) {
         mods->FloorEnter(CurrentFloorName(), loop_count_);
     }
-    game_.LatchGamePlus();
     game_.ApplyStageTransform();
     game_.OnFloorReached(CurrentFloorName(), loop_count_);
     game_.LisaDateFloorEntered(current, CurrentFloorName());

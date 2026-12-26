@@ -44,6 +44,7 @@
 #include "game/survival/survival.h"
 #include "game/survival/street_house.h"
 #include "game/concept_loop.h"
+#include "game/loop_browser.h"
 #include "game/trap_system.h"
 
 namespace pt::audio {
@@ -416,8 +417,10 @@ public:
     void SetBrowseUnlocks(uint32_t reached, bool finished) { browse_reached_ = reached; game_finished_ = finished; }
     uint32_t BrowseReached() const { return browse_reached_; }
     bool BrowseUnlocked(int index) const {
+        if (index == kBrowseConcept && config_.release_locks && !BrowseListed(index)) return false;
         return !config_.release_locks || (game_finished_ && index >= 0 && index < 32 && (browse_reached_ & (1u << index)) != 0);
     }
+    bool BrowseListed(int index) const { return index != kBrowseConcept || (game_plus_setting_ && ConceptAvailable()); }
     bool BrowseLocksOn() const { return config_.release_locks; }
     void NoteArchive(std::string_view key);
     void LogModInspect(const Camera& camera);

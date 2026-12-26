@@ -9,6 +9,7 @@
 #include "engine/core/log.h"
 #include "engine/core/strcode.h"
 #include "game/game.h"
+#include "game/loop_browser.h"
 #include "game/ui/museum_layout.h"
 #include "game/ui/options_menu.h"
 #include "game/ui/uif_view.h"
@@ -49,8 +50,9 @@ constexpr glm::vec2 kBackTextAt{-53.0f, -31.0f};
 constexpr glm::vec2 kQuitTextAt{-25.0f, -31.0f};
 constexpr glm::vec2 kHelpAt{5.0f, -21.5f};
 constexpr glm::vec2 kHelpSize{1100.0f, 60.0f};
-constexpr int kBrowserRows = 18;
-constexpr float kBrowserStep = 2.0f;
+constexpr int kBrowserRows = 19;
+static_assert(kBrowseLoops.size() <= kBrowserRows, "every loop of the loop browser shows without scrolling");
+constexpr float kBrowserStep = 34.0f / static_cast<float>(kBrowserRows - 1);
 constexpr float kRepeatDelay = 0.4f;
 constexpr float kTabEnd = 6.0f;
 constexpr float kTabGap = 3.5f;
@@ -1414,11 +1416,14 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
     }
     if (current && !UpdateDialogOpen()) {
         view.State(bar_group_).offset = rows_[cursor_].value + glm::vec2(0.0f, scroll_y_);
-        if (Browser() && ValueLess(*current)) view.State(bar_group_).offset = glm::vec2(-27.0f, Shown(rows_[cursor_]).y);
-        else if (ValueLess(*current)) {
+        view.State(bar_group_).scale = glm::vec2(1.0f);
+        if (ValueLess(*current)) {
             const Placed& p = rows_[cursor_];
-            const std::optional<glm::vec2> span = view.TextSpan(row_nodes_[cursor_].label);
-            view.State(bar_group_).offset = glm::vec2(p.label.x + (span ? (span->x + span->y) * 0.5f : 8.0f), p.value.y + scroll_y_);
+            const std::optional<glm::vec4> box = view.TextRect(row_nodes_[cursor_].label);
+            const bool drawn = box && box->z > box->x;
+            const float y = Browser() ? Shown(p).y : p.value.y + scroll_y_;
+            view.State(bar_group_).offset = glm::vec2(drawn ? ((box->x + box->z) * 0.5f - 640.0f) / UiCanvas::kUnit + kCenterX : p.label.x + 8.0f, y);
+            if (drawn) view.State(bar_group_).scale.x = std::max(0.85f, ((box->z - box->x) * 0.5f / UiCanvas::kUnit + 4.0f) / bar_half_);
         }
         view.State(bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, FlashAlpha(flash_frame_) * (current->enabled ? 1.0f : 0.4f));
     }
