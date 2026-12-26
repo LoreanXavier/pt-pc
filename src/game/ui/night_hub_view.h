@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <glm/glm.hpp>
 
 #include "engine/platform/input.h"
@@ -28,6 +29,13 @@ private:
     float flash_ = 0.0f;
     float repeat_timer_ = 0.0f;
     uint32_t repeat_dir_ = 0;
+    void DrawStreet(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& assets, const NightHubItem* item);
+    uint32_t street_ = 0, glow_ = 0, figure_ = 0;
+    float dt_ = 0.0f, time_ = 0.0f;
+    glm::vec3 lamp_colour_{0.0f};
+    std::array<float, 10> lamps_{};
+    std::array<float, 12> figures_{};
+    float fog_ = 0.4f;
 };
 
 }

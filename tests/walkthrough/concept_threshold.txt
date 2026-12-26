@@ -1,0 +1,53 @@
+# A saved sprint and 1.85:1 framing must not override the school loop.
+sstep 36
+swait 175
+slog
+sshot {shots}/opening.png
+swait 3
+sui menu pc
+swait 80
+sexpect pcenabled pc_house_sprint 0
+sexpect pcvaluekey pc_house_sprint pc_prompt_auto
+sexpect pcenabled pc_photo_letterbox 0
+sexpect pcvaluekey pc_photo_letterbox 2.35:1
+sui pcfocus pc_reduced_flashing
+swait 25
+sshot {shots}/run.png
+swait 3
+sui menukey down
+swait 19
+sshot {shots}/skip.png
+swait 3
+sui pcfocus pc_clarity
+swait 29
+sshot {shots}/frame.png
+swait 3
+sui pcset pc_house_sprint 0
+sui pcset pc_photo_letterbox 0
+swait 12
+sexpect pcvaluekey pc_house_sprint pc_prompt_auto
+sexpect pcvaluekey pc_photo_letterbox 2.35:1
+sui menukey back
+swait 70
+sui menukey close
+swait 78
+sexpect menu 0
+# Do not approach the toys while ignoring the classroom. Hold forward
+# for another three seconds at contact, then turn without stepping back.
+sface 0.09 1.54 23
+sstick 0 1 448
+slog
+sstick 0 1 180
+slog
+sshot {shots}/blocked.png
+swait 3
+sface 1.93 0.37 6.2
+swait 139
+sface 0.09 1.42 16.68
+sstick 0 1 222
+slog
+sstick 0 1 111
+slog
+sshot {shots}/released.png
+swait 3
+squit

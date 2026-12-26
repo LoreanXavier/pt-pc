@@ -26,6 +26,8 @@ struct HandyLight {
 struct PlayerFrameContext {
     bool nazo_action_armed = false;
     bool big_zoom = false;
+    float big_zoom_target = 2.0f;
+    float lean_zoom = 0.0f;
     bool full_screen_blur = false;
     bool invert_x = false;
     bool invert_y = false;

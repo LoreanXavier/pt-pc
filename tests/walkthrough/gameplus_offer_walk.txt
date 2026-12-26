@@ -1,0 +1,32 @@
+# a finish with Game+ off: the end of the credits still asks "Explore the street?"; then the street and its "Return to the house"
+# (sloop 17: the street needs the ending's stage, the answer Walk after a real finish is gameplus_offer_finish)
+sstep 15
+swait 30
+sgameplus
+sexpect gameplustier 0
+scredits
+swait 90
+sui menukey accept
+swait 90
+sexpect menu 1
+sexpect pcrow pc_street_walk
+sshot {shots}/street_question.png
+sktap Escape
+sstep 14
+sstep 15
+swait 30
+sexpect menu 0
+sloop 17
+sstep 31
+swait 160
+sktap Escape
+swait 90
+sexpect menu 1
+sktap H
+swait 10
+sktap Return
+swait 120
+sexpect menu 1
+sexpect page 1
+sexpect pcrow pc_game_plus_yes
+sshot {shots}/gameplus_question.png

@@ -125,7 +125,8 @@ Extras
   wired USB DualSense controllers on Windows, haptics from filtered Lisa cries. DualSense speaker playback remains optional.
   Experimental DualShock 4 speaker playback starts automatically over Bluetooth. Speaker volume is separate from vibration;
   the main game and headphone mix continue unchanged. Physical DS4 speaker output has not been verified.
-- Game+: the content a finished game unlocks.
+- Game+: the content a finished game unlocks, including the hallway of the 2014 Concept Movie as a loop to play at the
+  end of New Game+ 3.
 - Speedrun timer with a split at every loop, real time and game time, personal bests, and a LiveSplit server
   connection (Control > Start TCP Server in LiveSplit).
 - Third person view (experimental).

@@ -67,7 +67,17 @@ bool RtCasterOpaque(uint record, uint primitive, vec2 bary) {
     uint i2 = (RT_INDEX(ib, base + 2u) + uint(r.vertex_offset)) * 22u + 10u;
     vec2 uv = vec2(RT_VERTEX(vb, i0), RT_VERTEX(vb, i0 + 1u)) * (1.0 - bary.x - bary.y) + vec2(RT_VERTEX(vb, i1), RT_VERTEX(vb, i1 + 1u)) * bary.x + vec2(RT_VERTEX(vb, i2), RT_VERTEX(vb, i2 + 1u)) * bary.y;
     Material m = materials[r.material];
-    return textureLod(PT_TEX2D(m.albedo), uv, 0.0).a >= ShadowAlphaCutoff(m.flags);
+    float a = ConceptAlphaValue(m, textureLod(PT_TEX2D(m.albedo), uv, 0.0).a);
+    float cut = ShadowAlphaCutoff(m.flags);
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp = uint(m.params.w + 0.5);
+        if (cp == 2u) {
+            cut = m.extra.w > 0.01 ? m.extra.w : 0.94;
+        } else if (cp == 4u && m.extra.w > 0.01) {
+            cut = m.extra.w;
+        }
+    }
+    return a >= cut;
 }
 
 const uint kRtEffect = 2048u;

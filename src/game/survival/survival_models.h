@@ -18,7 +18,7 @@ struct DrawItem;
 
 namespace pt::game {
 
-struct SkinBakeSource;
+struct FinishSurface;
 
 struct SurvivalReloadKey {
     float t = 0.0f;
@@ -86,10 +86,11 @@ struct SurvivalGunModel {
     SurvivalReload reload;
     struct SkinMaterial {
         uint32_t index = 0;
-        uint8_t channel = 0;
         MaterialGpu original{};
-        std::shared_ptr<SkinBakeSource> source;
+        std::shared_ptr<FinishSurface> surface;
+        uint32_t glow_index = 0;
     };
+    std::array<std::shared_ptr<GpuMesh>, 4> glow_shells;
     std::vector<SkinMaterial> skin_materials;
     struct CarryPose {
         bool on = false;
@@ -102,12 +103,10 @@ struct SurvivalGunModel {
 };
 
 struct SurvivalModels;
-void ApplyWeaponSkin(TextureManager& textures, const SurvivalGunModel& gun, int skin_id);
-void ApplyWeaponSkinAnimated(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, float time_sec);
+bool ApplyWeaponSkin(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, bool wait = true);
+void AddGlowShells(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, float time, float emission, float surroundings, float daylight, bool studio,
+                   std::vector<DrawItem>& out);
 void ApplyTorchSkin(TextureManager& textures, const SurvivalModels& models, int torch_id, float lens_gain = 60.0f);
-void EmitMythicWeaponVfx(TextureManager& textures, const SurvivalModels& models, const SurvivalGunModel& gun,
-                         const glm::mat4& gun_world, int skin_id, float time_sec, uint8_t hidden_views,
-                         bool view_attached, bool turns_with_view, float emission_scale, std::vector<DrawItem>& out);
 
 struct SurvivalModels {
     std::array<SurvivalGunModel, 6> guns;
@@ -145,8 +144,8 @@ struct SurvivalModels {
     std::unique_ptr<GpuMesh> hole;
     std::unique_ptr<GpuMesh> spark;
     std::unique_ptr<GpuMesh> loader;
-    std::unique_ptr<GpuMesh> loader_empty;
-    std::unique_ptr<GpuMesh> rounds;
+    std::unique_ptr<GpuMesh> loader_round;
+    std::unique_ptr<GpuMesh> chamber_round;
     const GpuMesh* chest_light = nullptr;
     glm::vec3 chest_lens{0.0f, 0.022f, 0.034f};
     glm::vec3 chest_clip{0.0f, -0.02f, -0.0182f};
@@ -156,9 +155,7 @@ struct SurvivalModels {
     uint32_t lens_material = 0;
     MaterialGpu lens_original{};
     std::unique_ptr<GpuMesh> lens_glow;
-    uint32_t mythic_vfx_material = 0;
-    std::unique_ptr<GpuMesh> mythic_mote;
-    std::unique_ptr<GpuMesh> mythic_bar;
+    std::unique_ptr<GpuMesh> armory_wall;
     bool armory_built = false;
     bool full_built = false;
     uint8_t armory_slots_loaded = 0;

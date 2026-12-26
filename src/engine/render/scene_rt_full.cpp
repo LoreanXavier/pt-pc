@@ -162,7 +162,7 @@ void SceneRenderer::SetupFullLights() {
         const SceneLight& l = *light_sources_[i];
         const bool hidden = (l.hidden_views & 1u) != 0;
         const bool handy_fill = l.id >= kHandyReflectionId && l.id < kHandyReflectionId + 4;
-        const bool dynamic = l.id == kHandyLightId || l.name.empty() || l.priority == 0x80;
+        const bool dynamic = l.id == kHandyLightId || l.name.empty() || l.priority == 0x80 || lighting_->screen.concept_mode;
         g.shadow_cone.w = hidden ? -1.0f : handy_fill ? 0.0f : dynamic ? 1.0f : rt_gi_static_;
         if (handy_fill && rt_gi_active_) {
             g.scales.y *= rt_handy_fill_;
@@ -335,7 +335,8 @@ void SceneRenderer::RecordRtFullBounce(gpu::CommandList& cmd, const ViewSetup& v
     const gpu::BindingSetHandle rt_set = rt_->Set(renderer_->FrameIndex());
     cmd.BindSets(gpu::BindPoint::Graphics, rt_->Layout(), 2, {&rt_set, 1});
     gpu::PassPush push;
-    push.f0 = glm::vec4(rt_gi_strength_, rt_glossy_strength_, kGlossyRoughness, 0.0f);
+    const float gi_strength = lighting_->screen.concept_mode ? rt_gi_strength_ * lighting_->screen.concept_gi_boost : rt_gi_strength_;
+    push.f0 = glm::vec4(gi_strength, rt_glossy_strength_, kGlossyRoughness, 0.0f);
     if (rt_gi_active_) {
         push.ids = glm::uvec4(view.index, 0u, 2u, 0u);
         Fullscreen(cmd, rt_full_resolve_gi_, push);

@@ -13,7 +13,7 @@ constexpr const char* kPauseHolder = "ResetGame";
 constexpr float kGameFrame = 1.0f / 30.0f;
 
 bool Continuous(int step) {
-    return step == 9 || step == 13 || step == 15 || step == 28 || step == 31 || step == 32 || step == 33;
+    return step == 9 || step == 13 || step == 15 || step == 28 || step == 31 || step == 32 || step == 33 || step == 36;
 }
 
 void SkippedOpeningDoor(Game& g) {
@@ -58,7 +58,11 @@ void GameController::ChangeGameStep(std::string_view name) {
     } else if (name == "GotoGameOver") {
         SetStep(16);
     } else if (name == "GotoEnding") {
-        if (current_ >= 21 && current_ <= 31) {
+        if (game_.ConsumePendingConceptExit()) {
+            SetStep(34);
+            return;
+        }
+        if ((current_ >= 21 && current_ <= 31) || (current_ >= 34 && current_ <= 36)) {
             LogInfo("controller: GotoEnding ignored at step {}, the ending's steps run", current_);
             return;
         }
@@ -158,6 +162,15 @@ void GameController::RunStep(int step) {
     case 1:
         if (g.SaveBusy()) {
             return;
+        }
+        if (g.Floor().IsCurrentFloorName("concept")) {
+            if (g.ConceptAvailable()) {
+                g.SetConceptFromNg3(g.Config().start_floor.empty());
+                SetStep(34);
+                return;
+            }
+            LogWarn("controller: saved/requested floor 'concept' but local concept content is absent; falling back to f160");
+            g.Floor().SetFloorLevel("f160");
         }
         SetStep(2);
         return;
@@ -412,6 +425,52 @@ void GameController::RunStep(int step) {
         if (requested_ == 33 && g.UpdatePortCredits(dt_)) {
             SetStep(g.OfferStreetWalk() ? 32 : 29);
         }
+        return;
+    case 34:
+        g.Status().Acquire(kPauseFlag, kPauseHolder);
+        g.Demos().StopAll();
+        g.Nazo().StopVoiceRecognition();
+        g.ClearPendingSubtitles();
+        g.Scripts().CallStateFunction("OnPreEndingStopGame");
+        g.Scripts().CallStateFunction("OnPreEndingUnLoadStage");
+        concept_preload_started_ = false;
+        SetStep(35);
+        return;
+    case 35:
+        if (!g.Stages().IsAllUnloaded()) {
+            return;
+        }
+        if (g.Audio() && g.Audio()->IsEventPlaying("Set_state_game_over")) {
+            return;
+        }
+        if (!concept_preload_started_) {
+            g.ReleaseUnusedAssets("concept loop load");
+            g.ConceptBeginPreload();
+            concept_preload_started_ = true;
+        }
+        if (!g.ConceptStepPreload(8.0)) {
+            return;
+        }
+        concept_preload_started_ = false;
+        if (g.StartConceptLoop(g.ConceptFromNg3())) {
+            g.Status().Release(kPauseFlag, kPauseHolder);
+            Lock(false);
+            SetStep(36);
+            return;
+        }
+        LogWarn("controller: ConceptLoop failed to start, continuing to original ending");
+        g.Floor().SetFloorLevel("ending");
+        SetStep(21);
+        return;
+    case 36:
+        g.UpdateConceptLoop(dt_);
+        if (g.Concept() && g.Concept()->Finished()) {
+            g.FinishConceptLoop();
+            SetStep(21);
+        }
+        return;
+    case 37:
+        if (requested_ == 37 && !g.GamePlusOfferPending()) SetStep(29);
         return;
     default:
         LogError("controller: bad step {}", step);

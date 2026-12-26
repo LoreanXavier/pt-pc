@@ -462,8 +462,9 @@ void SceneRenderer::PrepareFrame(const Camera& camera, const std::vector<DrawIte
             const bool skinned = skin_base != gpu::kInvalid && h.skin.size() == item.skin.size();
             const bool posed = skinned && std::memcmp(h.skin.data(), item.skin.data(), h.skin.size() * sizeof(glm::mat4)) != 0;
             const bool moved = h.transform != item.transform && glm::distance(glm::vec3(h.transform[3]), glm::vec3(item.transform[3])) < 1.0f;
+            const bool dyn_vb = dynamic_vb_rings_.contains(item.mesh);
             const size_t need = 1 + (posed ? h.skin.size() : 0);
-            if ((posed || moved) && skin_matrices_.size() + need <= gpu::kMaxSkinMatrices) {
+            if ((posed || moved || dyn_vb) && skin_matrices_.size() + need <= gpu::kMaxSkinMatrices) {
                 previous_model = static_cast<uint32_t>(skin_matrices_.size());
                 skin_matrices_.push_back(h.transform);
                 if (posed) {
@@ -532,6 +533,7 @@ void SceneRenderer::PrepareFrame(const Camera& camera, const std::vector<DrawIte
             d.center = center;
             d.radius = local_radius * scale;
             d.hidden_views = item.hidden_views;
+            d.rt_exclude = item.rt_exclude;
             d.handy_shadowless = item.handy_shadowless;
             d.view_shadowless = item.view_attached && item.handy_shadowless;
             draws_.push_back(d);
@@ -1204,9 +1206,35 @@ void SceneRenderer::SetTppFog(const TppAtmosphereSettings& tpp) {
     frame_->fog[1] = glm::vec4(tpp.fog_self * e, 1.0f);
     frame_->fog[2] = glm::vec4(tpp.fog_mie, tpp.fog_mie_anisotropy);
     frame_->fog[3] = glm::vec4(tpp.fog_rayleigh, e * tpp.dir_gain * glm::length(tpp.dir_color));
-    frame_->fog[4] = glm::vec4(0.0f);
-    frame_->fog[5] = glm::vec4(0.0f);
-    frame_->fog[6] = glm::vec4(0.0f);
+    if (lighting_->screen.concept_mode &&
+        (lighting_->screen.concept_haze_scatter > 1.0e-5f || lighting_->screen.concept_vol_density > 1.0e-5f)) {
+        frame_->fog[4] = glm::vec4(lighting_->screen.concept_haze_scatter,
+                                   std::clamp(lighting_->screen.concept_haze_anisotropy, -0.85f, 0.85f),
+                                   std::max(lighting_->screen.concept_haze_height_falloff, 0.0f),
+                                   std::max(lighting_->screen.concept_haze_max_dist, 1.0f));
+        frame_->fog[5] = glm::vec4(lighting_->screen.concept_haze_tint, static_cast<float>(light_count_));
+        frame_->fog[6] = glm::vec4(lighting_->screen.concept_haze_base_y, e, static_cast<float>(frame_counter_ & 63u), 0.0f);
+    } else {
+        frame_->fog[4] = glm::vec4(0.0f);
+        frame_->fog[5] = glm::vec4(0.0f);
+        frame_->fog[6] = glm::vec4(0.0f);
+    }
+    if (lighting_->screen.concept_mode && lighting_->screen.concept_vol_density > 1.0e-5f) {
+        frame_->concept_vol[0] = glm::vec4(lighting_->screen.concept_vol_center, lighting_->screen.concept_vol_density);
+        frame_->concept_vol[1] = glm::vec4(glm::max(lighting_->screen.concept_vol_extents, glm::vec3(0.1f)),
+                                           std::max(lighting_->screen.concept_vol_height_falloff, 0.0f));
+        frame_->concept_vol[2] = glm::vec4(lighting_->screen.concept_vol_albedo, lighting_->screen.concept_vol_floor_y);
+        frame_->concept_vol[3] = glm::vec4(lighting_->screen.concept_vol_ambient,
+                                           lighting_->screen.concept_vol_light_gain,
+                                           std::max(lighting_->screen.concept_vol_noise_scale, 0.05f),
+                                           lighting_->screen.concept_vol_phase);
+    } else {
+        for (int i = 0; i < 4; ++i) frame_->concept_vol[i] = glm::vec4(0.0f);
+    }
+    const auto& puffs = lighting_->screen.concept_puffs;
+    const size_t puff_count = lighting_->screen.concept_mode ? std::min<size_t>(puffs.size() / 2, gpu::kMaxConceptPuffs) : 0;
+    frame_->concept_puff[0] = glm::vec4(static_cast<float>(puff_count), lighting_->screen.concept_puff_phase, 0.0f, 0.0f);
+    std::copy_n(puffs.begin(), puff_count * 2, frame_->concept_puff + 1);
     frame_->fog[7] = glm::vec4(tpp.light_dir, 0.0f);
 }
 
@@ -1216,6 +1244,8 @@ void SceneRenderer::UploadFrame(FrameSlot& slot) {
     std::memcpy(base + offsetof(gpu::FrameData, mirror), &frame_->mirror, sizeof(frame_->mirror));
     std::memcpy(base + offsetof(gpu::FrameData, display), &frame_->display, sizeof(frame_->display));
     std::memcpy(base + offsetof(gpu::FrameData, grade), &frame_->grade, sizeof(frame_->grade));
+    std::memcpy(base + offsetof(gpu::FrameData, concept_vol), frame_->concept_vol, sizeof(frame_->concept_vol));
+    std::memcpy(base + offsetof(gpu::FrameData, concept_puff), frame_->concept_puff, sizeof(frame_->concept_puff));
     std::memcpy(base + offsetof(gpu::FrameData, views), frame_->views, sizeof(gpu::View) * view_count_);
     std::memcpy(base + offsetof(gpu::FrameData, lights), frame_->lights, sizeof(gpu::Light) * light_upload_count_);
     std::memcpy(base + offsetof(gpu::FrameData, probes), frame_->probes, sizeof(gpu::Probe) * probe_count_);
@@ -1280,6 +1310,9 @@ void SceneRenderer::RecordRayTracing(gpu::CommandList& cmd) {
     }();
     rt_casters_.clear();
     for (const Draw& d : draws_) {
+        if (d.rt_exclude) {
+            continue;
+        }
         if (!skinned && d.sub->skinned && d.skin_base != gpu::kInvalid) {
             continue;
         }
@@ -1373,6 +1406,7 @@ void SceneRenderer::RecordRayTracing(gpu::CommandList& cmd) {
         c.transform = d.transform;
         c.material = d.material;
         c.skin_base = d.sub->skinned ? d.skin_base : gpu::kInvalid;
+        c.dynamic_vertices = dynamic_vb_rings_.contains(d.mesh);
         c.mask = static_cast<uint8_t>(mask);
         c.alpha_test = (textures_->MaterialFlags(d.material) & gpu::kMatAlphaTest) != 0;
         c.double_sided = d.sub->shadow ? d.sub->shadow_double_sided : d.sub->double_sided;
@@ -1620,7 +1654,12 @@ void SceneRenderer::RecordOcclusion(gpu::CommandList& cmd, const ViewSetup& view
     push.ids = glm::uvec4(view.index, 0, 0, 0);
     push.f0 = glm::vec4(3.0f, 1.0f, 0.0f, 0.0f);
     push.f1 = glm::vec4(1.0f, 4.0f, 1.0f, 0.25f);
-    push.f2 = glm::vec4(1.0f / 5.0f, 0.85f, std::min(camera_.far_plane, 100.0f + 150.0f), 1.0f / 150.0f);
+    if (lighting_->screen.concept_mode) {
+        push.f0 = glm::vec4(3.2f, 1.15f, 0.0f, 0.0f);
+        push.f2 = glm::vec4(1.0f / 1.2f, 0.15f, std::min(camera_.far_plane, 100.0f + 150.0f), 1.0f / 150.0f);
+    } else {
+        push.f2 = glm::vec4(1.0f / 5.0f, 0.85f, std::min(camera_.far_plane, 100.0f + 150.0f), 1.0f / 150.0f);
+    }
     Fullscreen(cmd, occlusion_, push);
     cmd.EndPass();
     cmd.UseTargets({{&ao_[0], gpu::Layout::ShaderReadOnly}, {&ao_[1], gpu::Layout::ColorAttachment}});
@@ -2545,7 +2584,8 @@ void SceneRenderer::RecordObjectVelocity(gpu::CommandList& cmd, const ViewSetup&
         push.ids = glm::uvec4(view.index, d.material, motion_view_, sub.skinned ? d.skin_base : gpu::kInvalid);
         push.tint = d.tint;
         const uint32_t previous_skin = sub.skinned ? d.previous_skin : gpu::kInvalid;
-        push.aux[0] = glm::vec4(std::bit_cast<float>(d.previous_model), std::bit_cast<float>(previous_skin), 0.0f, 0.0f);
+        const float dyn_vb = dynamic_vb_rings_.contains(d.mesh) ? 1.0f : 0.0f;
+        push.aux[0] = glm::vec4(std::bit_cast<float>(d.previous_model), std::bit_cast<float>(previous_skin), 0.0f, dyn_vb);
         PushConstants(cmd, &push, sizeof(push));
         cmd.DrawIndexed(sub.index_count, 1, sub.first_index, sub.vertex_offset, 0);
     }
@@ -2762,10 +2802,27 @@ void SceneRenderer::RecordView(gpu::CommandList& cmd, const ViewSetup& view, Ren
     }
 }
 
+void SceneRenderer::FlushDynamicVertexUploads(gpu::CommandList& cmd) {
+    bool copied = false;
+    for (auto& [mesh_ptr, ring] : dynamic_vb_rings_) {
+        for (auto& slot : ring.slots) {
+            if (slot.pending_bytes > 0) {
+                cmd.CopyBuffer(slot.staging, 0, slot.vb, 0, slot.pending_bytes);
+                cmd.BufferBarrier(slot.vb.buffer, gpu::PipelineStage::Transfer, gpu::Bits(gpu::Access::TransferWrite),
+                                  gpu::PipelineStage::AllCommands, gpu::Bits(gpu::Access::MemoryRead));
+                slot.pending_bytes = 0;
+                copied = true;
+            }
+        }
+    }
+    (void)copied;
+}
+
 void SceneRenderer::SettleExposure(const ExposureSettings& settings) {
     FrameSlot& slot = slots_[renderer_->FrameIndex()];
     gpu_->Submit([&](gpu::CommandList& cmd) {
         cmd.BeginLabel("settle exposure");
+        FlushDynamicVertexUploads(cmd);
         BindSets(cmd, gpu::BindPoint::Graphics);
         RecordShadows(cmd);
         RecordGBuffer(cmd, main_view_);
@@ -2848,6 +2905,41 @@ void SceneRenderer::Render(const Camera& camera, const std::vector<DrawItem>& it
         graphics.ray_quality = original.ray_quality;
         graphics.clarity = original.clarity;
     }
+    struct ConceptModeGuard {
+        SceneRenderer& renderer;
+        RayTracingSettings raytracing;
+        AppSettings::Graphics graphics;
+        bool on;
+        ~ConceptModeGuard() {
+            if (on) {
+                renderer.raytracing = raytracing;
+                renderer.graphics = graphics;
+            }
+        }
+    } concept_mode_guard{*this, raytracing, graphics, false};
+    static const bool concept_rt_off = [] {
+        const char* v = std::getenv("PT_CONCEPT_RT");
+        return v && std::string_view(v) == "0";
+    }();
+    if (lighting.valid && lighting.screen.concept_mode && !date_resolve_on_ && vr_eye_ < 0) {
+        concept_mode_guard.on = true;
+        graphics.deband = true;
+        graphics.film_grain_type = 1;
+        graphics.anisotropy = std::max(graphics.anisotropy, 8);
+        const bool rt_allowed = rt_ != nullptr && !concept_rt_off && graphics.shadow_quality >= 2;
+        if (rt_allowed) {
+            raytracing.shadows = true;
+            raytracing.soft_shadows = true;
+            raytracing.full = true;
+            raytracing.ambient_occlusion = graphics.ambient_occlusion;
+            raytracing.reflections = graphics.reflections;
+            raytracing.glossy_reflections = raytracing.glossy_reflections && graphics.reflections;
+            raytracing.path_traced = false;
+            graphics.ray_quality = 3;
+        } else {
+            raytracing = RayTracingSettings{};
+        }
+    }
     if (std::chrono::steady_clock::now() < targets_retry_at_) return;
     if(!EnsureShadowTarget()) {
         targets_retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
@@ -2856,7 +2948,8 @@ void SceneRenderer::Render(const Camera& camera, const std::vector<DrawItem>& it
     SetHdrPost(renderer_->OutputMode() != RendererOutputMode::Sdr);
     vfx::SetFlareSmooth(hdr_post_);
     frame_->display = glm::vec4(hdr_post_ ? 1.0f : 0.0f, renderer_->HdrPeak() / std::max(renderer_->HdrPaperWhite(), 1.0f),
-                                hdr_post_ ? renderer_->HdrReach() : 1.0f, 0.0f);
+                                hdr_post_ ? renderer_->HdrReach() : 1.0f,
+                                (lighting.valid && lighting.screen.concept_mode) ? 1.0f : 0.0f);
     const render::HdrLook& look = renderer_->HdrLookSettings();
     frame_->grade = glm::vec4(graphics.pt_floor_reflection * 0.01f, hdr_post_ && look.keep_hue ? 1.0f : 0.0f, graphics.pt_glass_reflection * 0.01f,
                               graphics.pt_reflection_softness * 0.01f);
@@ -2986,6 +3079,7 @@ void SceneRenderer::Render(const Camera& camera, const std::vector<DrawItem>& it
     }
     queries_ = slot.queries;
     Stamp(cmd, 0);
+    FlushDynamicVertexUploads(cmd);
     BindSets(cmd, gpu::BindPoint::Graphics);
     cmd.BeginLabel("shadows");
     RecordShadows(cmd);

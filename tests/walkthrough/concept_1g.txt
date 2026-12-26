@@ -1,0 +1,43 @@
+sstep 36
+swait 30
+slog
+# Let the moving ball unlatch the closed classroom and settle behind it.
+goto 0.35 0.0 6.42 600
+swait 165
+sface 2.002 0.24 6.20
+swait 30
+szoom 1
+swait 110
+slog
+szoom 0
+swait 287
+slog
+# Clear the arch, facing away. Wait, then look at the child without moving.
+goto 0.0 0.0 16.71 970
+sface 0.05 1.34 17.56
+swait 110
+# A passing glance is too short. Look away and wait before the real stare.
+sface -4.07 0.84 16.49
+swait 8
+# Inspect the wind-up toys from the same spot. Neither the close look nor
+# releasing focus should count as staring at the figure behind them.
+sface -1.85 0.16 16.68
+swait 28
+sshot {shots}/windup.png
+swait 2
+szoom 1
+swait 48
+sshot {shots}/robot.png
+swait 24
+sshot {shots}/robot_step.png
+swait 2
+szoom 0
+swait 31
+slog
+sface -4.07 0.84 16.49
+swait 421
+slog
+# Without advancing the hand must reach us and begin the grab.
+swait 128
+slog
+squit

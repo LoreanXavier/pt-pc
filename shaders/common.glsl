@@ -67,6 +67,8 @@ layout(std430, set = 1, binding = 0) readonly buffer FrameData {
     vec4 mirror;
     vec4 display;
     vec4 grade;
+    vec4 concept_vol[4];
+    vec4 concept_puff[33];
 } frame;
 
 const float kStreetMaskLod = 7.0;
@@ -187,6 +189,8 @@ layout(set = 1, binding = 4) uniform texture3D lut2_image;
 #define MAT_BLEND_TILE 134217728u
 #define MAT_DULL_SPECULAR 268435456u
 #define MAT_FINE_SPECULAR 536870912u
+#define MAT_GLOW_COURSE 1073741824u
+#define MAT_CONCEPT_PROP 2147483648u
 
 #define KIND_DEFERRED 0u
 #define KIND_CONSTANT 1u
@@ -227,11 +231,55 @@ vec4 MeshDither(vec2 frag, vec4 temporal) {
         float rank = mod(floor((d.x * 255.0 - 2.0) * 0.25 + 0.5) + temporal.x, 64.0);
         d.xy = vec2(4.0 * rank + 2.0, 2.0 * rank + 1.0) / 255.0;
     }
+    float phase = temporal.w > 0.5 ? temporal.x * 5.588238 : 0.0;
+    d.w = fract(52.9829189 * fract(dot(frag + phase, vec2(0.06711056, 0.00583715))));
     return d;
 }
 
 float AlphaReference(uint flags, vec4 dither) {
     return (flags & MAT_ALPHA_DITHER) != 0u ? dither.y : dither.z;
+}
+
+float ConceptAlphaRef(Material m, vec4 dither) {
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp = uint(m.params.w + 0.5);
+        if (cp == 2u) {
+            return (m.flags & MAT_ALPHA_DITHER) != 0u ? dither.w : dither.z;
+        }
+        if (cp == 4u) {
+            return (m.flags & MAT_ALPHA_DITHER) != 0u ? dither.x : 1.0;
+        }
+    }
+    return AlphaReference(m.flags, dither);
+}
+
+float ConceptMipBias(Material m, float bias) {
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u && uint(m.params.w + 0.5) == 2u) {
+        return max(bias, 0.0) + 0.90;
+    }
+    return bias;
+}
+
+float ConceptAlphaValue(Material m, float alpha) {
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp = uint(m.params.w + 0.5);
+        if (cp == 2u || cp == 4u) {
+            float lo = m.extra.x;
+            float hi = m.extra.y;
+            if (hi > lo + 1.0e-3) {
+                return clamp((alpha - lo) / (hi - lo), 0.0, 1.0);
+            }
+        }
+    }
+    return alpha;
+}
+
+void ConceptHairBasis(vec3 n, out vec3 u_axis, out vec3 v_axis) {
+    float s = n.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (s + n.z);
+    float b = n.x * n.y * a;
+    u_axis = vec3(1.0 + s * n.x * n.x * a, s * b, -s * n.x);
+    v_axis = vec3(b, s + n.y * n.y * a, -n.y);
 }
 
 float ShadowAlphaCutoff(uint flags) {
@@ -290,4 +338,29 @@ float Saturate(float x) {
 
 vec3 Saturate(vec3 x) {
     return clamp(x, vec3(0.0), vec3(1.0));
+}
+
+vec3 ConceptGradeAlbedo(vec3 c, vec3 tint, float desat) {
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return mix(c, vec3(luma), Saturate(desat)) * tint;
+}
+
+vec3 ConceptRtAlbedo(Material m, vec3 base) {
+    if ((m.flags & MAT_CONCEPT_PROP) == 0u) {
+        return base;
+    }
+    uint cp = uint(m.params.w + 0.5);
+    if (cp == 1u) {
+        return ConceptGradeAlbedo(base, m.albedo_factor.rgb, m.extra.x);
+    }
+    if (cp == 2u || cp == 4u) {
+        return ConceptGradeAlbedo(base, m.albedo_factor.rgb, m.extra.z);
+    }
+    if (cp == 3u || cp == 5u) {
+        return base * m.albedo_factor.rgb;
+    }
+    if (cp == 6u) {
+        return ConceptGradeAlbedo(base, m.albedo_factor.rgb, m.albedo_factor.a);
+    }
+    return base;
 }

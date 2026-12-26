@@ -94,7 +94,8 @@ void main() {
     vec3 drift = Grain(vec2(float(tick % 4096u) * 0.13, p.y * 0.028), 17u);
     float tear = smoothstep(463.0, 480.0, p.y);
     vec2 uv = in_uv + stepUV * vec2(0.31 * drift.x + row.x * (0.095 + 5.5 * tear), 0.075 * drift.y);
-    vec3 picture = TapeGrade(Playback(uv, stepUV));
+    vec3 picture = Playback(uv, stepUV);
+    if (pass.ids.z == 0u) picture = TapeGrade(picture);
     float y = max(0.0, dot(picture, luma));
     float signal = smoothstep(0.0, 0.048, y);
 

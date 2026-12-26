@@ -105,11 +105,23 @@ void main() {
     Material m = materials[creature ? uint(in_color.r + 0.5) : draw.ids.y];
     uint debug_mode = draw.ids.z & 0xFFu;
     vec2 uv = creature ? CreatureUv(in_color.gb) : in_uv0;
+    vec2 alb_uv = uv;
+    vec2 nrm_uv = uv;
+    float concept_nrm_scale = 0.0;
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp_pre = uint(m.params.w + 0.5);
+        concept_nrm_scale = m.indices.y;
+        g_mip_bias = ConceptMipBias(m, g_mip_bias);
+        if (cp_pre == 6u) {
+            if (m.extra.x > 0.0) alb_uv *= m.extra.xy;
+            if (m.extra.z > 0.0) nrm_uv *= m.extra.zw;
+        }
+    }
     g_tile_dx = dFdx(in_uv0) * kTileSpan * 1.6;
     g_tile_dy = dFdy(in_uv0) * kTileSpan * 1.6;
     g_tile = (m.flags & MAT_BLEND_TILE) != 0u;
     if ((m.flags & MAT_FINE_SPECULAR) != 0u) g_mip_bias = max(g_mip_bias, 0.25);
-    vec4 base = Tex(m.albedo, uv);
+    vec4 base = Tex(m.albedo, alb_uv);
     if ((m.flags & MAT_CONSTANT_COLOR) != 0u) {
         base = vec4(m.albedo_factor.rgb, 1.0);
     }
@@ -119,7 +131,7 @@ void main() {
     if ((m.flags & MAT_DIRECTIVE_ALPHA) != 0u) {
         alpha = base.a * (abs(in_normal.z) - m.extra.w) / (m.params.y - m.extra.w);
     }
-    if (fade - dither.x < 0.0 || alpha - m.params.x * AlphaReference(m.flags, dither) < 0.0) {
+    if (fade - dither.x < 0.0 || ConceptAlphaValue(m, alpha) - m.params.x * ConceptAlphaRef(m, dither) < 0.0) {
         discard;
     }
     vec3 n_geo = normalize(in_normal);
@@ -130,8 +142,11 @@ void main() {
     vec3 b_geo = normalize(in_bitangent);
     vec3 n = n_geo;
     if ((m.flags & MAT_NORMAL_MAP) != 0u) {
-        vec4 nt = Tex(m.normal, uv);
+        vec4 nt = Tex(m.normal, nrm_uv);
         vec2 nxy = vec2(nt.w, nt.y) * 2.0 - 1.0;
+        if (concept_nrm_scale > 0.0) {
+            nxy *= concept_nrm_scale;
+        }
         float nz = sqrt(Saturate(1.0 - dot(nxy, nxy)) + 1.00016594e-4);
         if ((m.flags & MAT_NORMAL_WAVE) != 0u && !gl_FrontFacing) {
             nz = -nz;
@@ -254,6 +269,76 @@ void main() {
         n = in_normal;
         index = 0.0;
     }
+    float normal_w = reflection;
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp = uint(m.params.w + 0.5);
+        if (cp == 1u) {
+            albedo = ConceptGradeAlbedo(albedo, m.albedo_factor.rgb, m.extra.x);
+            float skin_mask = srm.a;
+            if (skin_mask > 0.01) {
+                float r_base = roughness * (m.extra.w > 0.0 ? m.extra.w : 1.0);
+                float r_skin = m.extra.y > 0.0 ? m.extra.y : max(r_base, m.extra.z);
+                roughness = mix(roughness, r_skin, skin_mask);
+                specular = mix(specular, specular * m.params.z, skin_mask);
+                translucency = Saturate(m.albedo_factor.a * skin_mask);
+                normal_w = -1.0 - 0.5 * Saturate(m.params.y * skin_mask);
+                if (skin_mask > 0.5 && m.params.y > 0.11) {
+                    index = 10.0 / 255.0;
+                }
+            }
+        } else if (cp == 2u) {
+            albedo = ConceptGradeAlbedo(albedo, m.albedo_factor.rgb, m.extra.z);
+            vec3 u_axis, v_axis;
+            ConceptHairBasis(n, u_axis, v_axis);
+            vec2 b_proj = vec2(dot(b_geo, u_axis), dot(b_geo, v_axis));
+            float phi = (dot(b_proj, b_proj) > 1.0e-8 ? atan(b_proj.y, b_proj.x) : 0.0) + 3.14159265;
+            normal_w = -2.0 - phi;
+            roughness = m.params.z > 0.0 ? m.params.z : roughness;
+            specular = Saturate(max(specular, 0.35) * (m.params.y > 0.0 ? m.params.y : 1.0));
+            index = Saturate(m.albedo_factor.a);
+            float strand_n = srm.b > 0.01 ? srm.b : Saturate(dot(base.rgb, vec3(0.2126, 0.7152, 0.0722)) * 12.0);
+            translucency = 0.05 + 0.95 * strand_n;
+        } else if (cp == 3u) {
+            albedo *= m.albedo_factor.rgb;
+            normal_w = -10.0 - Saturate(m.extra.y) - (m.extra.z > 0.5 ? 2.0 : 0.0);
+            if (m.extra.x > 0.5) {
+                float r_floor = m.params.z > 0.0 ? m.params.z : 0.06;
+                float r_scale = m.extra.w > 0.0 ? m.extra.w : 1.0;
+                roughness = clamp(roughness * r_scale, r_floor, 0.45);
+                specular = Saturate(specular * (m.params.y > 0.0 ? m.params.y : 1.0));
+                if (m.extra.z > 0.5) specular *= pow(Saturate(1.5 * max(draw.tint.r, max(draw.tint.g, draw.tint.b))), 1.5);
+            } else {
+                roughness = m.params.z > 0.0 ? m.params.z : 0.10;
+                specular = Saturate(m.params.y > 0.0 ? m.params.y : 1.0);
+            }
+            translucency = Saturate(m.albedo_factor.a);
+        } else if (cp == 4u) {
+            albedo = ConceptGradeAlbedo(albedo, m.albedo_factor.rgb, m.extra.z);
+            roughness = m.params.z > 0.0 ? m.params.z : 0.80;
+            specular = Saturate(specular * (m.params.y > 0.0 ? m.params.y : 0.10));
+        } else if (cp == 5u) {
+            albedo *= m.albedo_factor.rgb;
+            if (m.extra.x > 0.5) {
+                float r_scale = m.params.z > 0.0 ? m.params.z : 1.0;
+                float r_floor = m.extra.w > 0.0 ? m.extra.w : 0.06;
+                roughness = clamp(roughness * r_scale, r_floor, 0.94);
+                float wet_mask = 1.0 - smoothstep(0.42, 0.68, roughness);
+                normal_w = -20.0 - Saturate(m.extra.y * wet_mask);
+                specular = Saturate(specular * (m.params.y > 0.0 ? m.params.y : 1.0));
+            } else {
+                normal_w = -20.0 - Saturate(m.extra.y);
+                float r_target = m.params.z > 0.0 ? m.params.z : 0.24;
+                roughness = clamp(r_target * (0.72 + 0.80 * roughness), 0.06, 0.55);
+                specular = Saturate(m.params.y > 0.0 ? m.params.y : 0.95);
+            }
+            index = clamp(m.extra.z > 0.0 ? m.extra.z : 0.12, 0.035, 0.45);
+            translucency = Saturate(m.albedo_factor.a);
+        } else if (cp == 6u) {
+            albedo = ConceptGradeAlbedo(albedo, m.albedo_factor.rgb, m.albedo_factor.a);
+            if (m.params.z > 0.0) roughness = m.params.z;
+            if (m.params.y >= 0.0) specular = Saturate(m.params.y);
+        }
+    }
     if ((m.flags & MAT_DECAL) != 0u) {
         float a = base.a;
         out_albedo = vec4(SrgbEncode(albedo), a);
@@ -261,7 +346,7 @@ void main() {
         out_material = vec4(srm.g, srm.r, srm.b, a);
     } else {
         out_albedo = vec4(SrgbEncode(albedo), 1.0);
-        out_normal = vec4(EncodeNormal(n), reflection);
+        out_normal = vec4(EncodeNormal(n), normal_w);
         out_material = vec4(roughness, specular, index, translucency);
     }
     if ((m.flags & MAT_GBUFFER_BASE2) != 0u) {

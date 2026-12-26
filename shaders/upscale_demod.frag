@@ -30,6 +30,7 @@ float BeamFactor(ivec2 pixel) {
     s.material_u = 0.0;
     vec3 to_light = (v.view * vec4(l.position.xyz, 1.0)).xyz - s.P;
     s.N = to_light / max(length(to_light), 1.0e-6);
+    s.aux_w = 0.0;
     s.translucency = 0.0;
     vec3 beam;
     vec3 specular;

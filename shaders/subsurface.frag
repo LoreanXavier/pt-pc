@@ -24,7 +24,7 @@ vec3 LightAt(vec2 uv) {
 }
 
 bool Skin(vec2 uv) {
-    return int(255.0 * Img(IMG_MATERIAL, SMP_POINT_CLAMP, uv).z) == 10;
+    return int(255.0 * Img(IMG_MATERIAL, SMP_POINT_CLAMP, uv).z + 0.5) == 10;
 }
 
 void main() {
@@ -75,7 +75,7 @@ void main() {
         return;
     }
     vec3 original = texture(sss_original, uv).rgb;
-    float t = 2.0 + 1.0 / dot(n, eye);
+    float t = 2.0 + 1.0 / max(dot(n, eye), 0.05);
     vec3 mixw = clamp(1.0 - t * vec3(0.15, 0.18, 0.2), 0.0, 1.0);
     out_color = vec4(original + mixw * (blurred - original), 1.0);
 }

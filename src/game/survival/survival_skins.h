@@ -18,7 +18,6 @@ namespace pt::game {
 inline constexpr int kSurvivalSkinCount = 64;
 inline constexpr int kSurvivalTorchCount = 5;
 inline constexpr int kSurvivalDailyMutatorCount = 8;
-inline constexpr int kMythicAnimFrames = 12;
 
 enum class SkinRarity : uint8_t {
     Factory = 0,
@@ -35,47 +34,14 @@ enum class ReloadStyle : uint8_t {
     Telekinetic = 3,
 };
 
-enum class SkinPattern : uint8_t {
-    FactoryOriginal = 0,
-    BrushedMetal,
-    CarbonWeave,
-    DigitalCamo,
-    OrganicCamo,
-    TigerStripe,
-    HexGrid,
-    SplinterCamo,
-    HazardStripe,
-    Damascus,
-    CaseHardened,
-    Filigree,
-    Marble,
-    BloodSplatter,
-    SilentRust,
-    AsylumTile,
-    Glitch204863,
-    CrackedMagma,
-    AnodizedFade,
-    BoneCrack,
-};
-
 struct SurvivalSkinDef {
     int id = 0;
     const char* name = "";
     SkinRarity rarity = SkinRarity::Factory;
     ReloadStyle reload = ReloadStyle::Standard;
-    SkinPattern pattern = SkinPattern::BrushedMetal;
     int price = 0;
     int milestone_wave = 0;
     int daily_wins_need = 0;
-    glm::vec3 metal_a{0.16f};
-    glm::vec3 metal_b{0.08f};
-    glm::vec3 grip_a{0.18f, 0.10f, 0.06f};
-    glm::vec3 grip_b{0.10f, 0.05f, 0.03f};
-    glm::vec3 accent{0.42f, 0.36f, 0.24f};
-    glm::vec3 metal_srm{0.75f, 0.32f, 0.14f};
-    glm::vec3 grip_srm{0.22f, 0.72f, 0.02f};
-    glm::vec3 accent_srm{0.85f, 0.22f, 0.25f};
-    glm::vec3 aura_color{0.95f, 0.18f, 0.14f};
 };
 
 struct SurvivalTorchDef {
@@ -132,24 +98,6 @@ struct SurvivalPayout {
     int total = 0;
 };
 
-struct SkinTextureSet {
-    uint32_t metal_albedo = 0;
-    uint32_t metal_srm = 0;
-    uint32_t grip_albedo = 0;
-    uint32_t grip_srm = 0;
-    uint32_t accent_albedo = 0;
-    uint32_t accent_srm = 0;
-};
-
-struct MythicAnimSet {
-    std::array<uint32_t, kMythicAnimFrames> metal_albedo{};
-    std::array<uint32_t, kMythicAnimFrames> accent_albedo{};
-    uint32_t metal_srm = 0;
-    uint32_t grip_albedo = 0;
-    uint32_t grip_srm = 0;
-    uint32_t accent_srm = 0;
-};
-
 struct TorchTextureSet {
     uint32_t body_albedo = 0;
     uint32_t body_srm = 0;
@@ -170,37 +118,6 @@ const char* ReloadStyleKey(ReloadStyle style);
 
 SurvivalPayout ComputeSurvivalCredits(const SurvivalPayoutInput& in);
 
-SkinTextureSet EnsureSkinTextures(TextureManager& textures, int skin_id);
-
-MythicAnimSet EnsureMythicAnimTextures(TextureManager& textures, int skin_id);
-
-glm::vec3 MythicLiveColor(int skin_id, float time_sec);
-
 TorchTextureSet EnsureTorchTextures(TextureManager& textures, int torch_id);
-
-struct SkinBakeSource {
-    std::string key;
-    uint8_t channel = 0;
-    std::vector<glm::vec3> position;
-    std::vector<glm::vec3> normal;
-    std::vector<glm::vec2> uv;
-    std::string base_path;
-    struct Raster {
-        uint32_t size = 0;
-        std::vector<int32_t> tri;
-        std::vector<glm::vec3> weights;
-        std::vector<float> detail;
-    };
-    std::vector<Raster> rasters;
-};
-
-struct BakedSkinMaterial {
-    uint32_t albedo = 0;
-    uint32_t srm = 0;
-    std::vector<uint32_t> frames;
-};
-
-BakedSkinMaterial BakeSkinMaterial(TextureManager& textures, SkinBakeSource& source, int skin_id, bool animated);
-void NoteSkinShown(TextureManager& textures, uint32_t material_index, const SkinBakeSource* source, int skin_id);
 
 }

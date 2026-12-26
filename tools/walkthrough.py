@@ -30,8 +30,61 @@ GAMEPLUS_103_SAVE = ARCHIVE_BACKFILL_SAVE[:0x74] + (1).to_bytes(4, "little") + A
 # room door leads into f160, the last loop (the state of the shadPS4 save sv_x_f120)
 F120_SAVE = ((0x6E69777470).to_bytes(8, "little") + (3).to_bytes(4, "little") + bytes(0x2C) + bytes([0x05]) + bytes(7) + b"f120"
              + bytes(0x24) + bytes([1, 1, 1, 0, 0]) + bytes(0x0B) + (1).to_bytes(4, "little") + bytes(4))
+# Keep f120's puzzle progress and slot sequence, with the finished tag and count from a three-clear profile.
+CONCEPT_NG3_SAVE = F120_SAVE[:0x70] + ARCHIVE_BACKFILL_SAVE[0x70:0x78] + F120_SAVE[0x78:]
 # what the halls page counts after the retroactive unlock: the guaranteed keys' exhibits, the content that opens with the finish
 ARCHIVE_BACKFILL_COUNT = r"museum: 73 / 107 found \(68%\), bonus 0"
+
+# No setup warp in this route. Assert the natural order, including the
+# stationary observation and the extra door at the bottom of the stairs.
+CONCEPT_TURN_BEATS = [
+    r"P1B_EVENT:ball_thud_1",
+    r"P1B_EVENT:ball_thud_2",
+    r"P1B_EVENT:ball_thud_3",
+    r"P1B_EVENT:latch_released",
+    r"P1C_EVENT:on_ball_enters_room",
+    r"P1B_EVENT:ball_settled",
+    r"P1C_EVENT:p1c_started",
+    r"P1C_EVENT:on_head_appears",
+    r"P1C_EVENT:on_hands_grab_head",
+    r"P1C_EVENT:on_door_slam",
+    r"P1C_EVENT:p1c_finished",
+    r"P1C_EVENT:worms_burst_started",
+    # Reaching the arch while facing away must not fire the gaze event.
+    r"input script seq frame \d+: step 36 floor concept .*feet \(-?0\.\d+ 0\.00 16\.\d+\)",
+    r"S1G_EVENT:gaze x=-?0\.\d+ z=16\.\d+",
+    r"S1G_EVENT:flash_start",
+    r"S1G_EVENT:slug_retract",
+    r"S1G_EVENT:child_collapse",
+    r"S1G_EVENT:hand_contact",
+    r"S1G_EVENT:forearm_contact",
+    r"S1G_EVENT:child_sprawled$",
+    r"HSH_EVENT:loom_started",
+    r"HSH_EVENT:hand_reach_started",
+    r"HSH_EVENT:toy_chase_started",
+]
+CONCEPT_LIVE_BEATS = [
+    *CONCEPT_TURN_BEATS,
+    r"HSH_EVENT:end_chase_started",
+    r"END_EVENT:on_flying_door",
+    r"END_EVENT:door_stuck_on_wall",
+    r"END_EVENT:on_wall_door_open",
+    r"HSH_EVENT:chase_escaped",
+    r"END_EVENT:stair_gap_clear",
+    r"END_EVENT:door_fully_open",
+    r"END_EVENT:entered_stairwell",
+    r"END_EVENT:basement_door_unlock",
+    r"END_EVENT:basement_door_open",
+    r"END_EVENT:fade_started x=[56]\.\d+ y=-2\.[45]",
+]
+CONCEPT_LIVE_FORBID = [
+    (r"concept: started", r"HSH_EVENT:hand_reach_started", r"concept: sprint on"),
+    (r"HSH_EVENT:chase_escaped", r"concept: loop finished", r"concept: sprint on"),
+    (r"concept: started", r"concept: loop finished",
+     r"HSH_EVENT:grab_started|END_EVENT:on_chase_caught|input script: stuck|P1C_EVENT:fig1c_load_failed|END_EVENT:load_failed"),
+    (r"concept: started", r"END_EVENT:basement_door_open", r"END_EVENT:fade_started|END_EVENT:on_end_title"),
+    (r"HSH_EVENT:end_chase_started", r"END_EVENT:on_wall_door_open", r"HSH_EVENT:chase_escaped"),
+]
 
 SCENARIOS = {
     "removed_options": {
@@ -1118,6 +1171,7 @@ SCENARIOS = {
         "save": True,
         "save_files": {"PT_Save_Data0": GAMEPLUS_103_SAVE},
         "work_files": {"pt.ini": b"[camera]\nroll = 1\n"},
+        "new_install": True,
         "route": ["gameplus_save_loaded", "start", "walk", "gameplus_check_tub"],
         "expect": [
             r"expect ok frame \d+: game\+ tier 1",
@@ -1389,6 +1443,339 @@ SCENARIOS = {
             r"floor: NextFloor f100 -> f110",
             r"game\+: mystery01 in place of corridor_f110",
             r"expect ok frame \d+: game\+ tub lisa shown",
+        ],
+    },
+    # TGS 2014 Concept Movie extra loop at the end of New Game+ 3: finishing f160 enters the Concept Movie hallway,
+    # plays through all scripted beats, and continues seamlessly into the original post-NG+3 ending sequence.
+    "concept_ng3": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "f120",
+        "frames": 45000,
+        "env": {"PT_GAMEPLUS_TIER": "3"},
+        "args": ["--audio-offline"],
+        "route": ["start", "f160", "exit", "concept_play"],
+        "expect": [
+            r"floor: NextFloor f160 -> ending",
+            r"ending: Game\+ tier 3: the exit door opens into the TGS 2014 Concept Movie loop",
+            r"concept: started Concept Movie loop \(from_ng3_door=1\)",
+            *CONCEPT_LIVE_BEATS,
+            r"concept: loop finished \(from_ng3=1\), continuing into original ending sequence",
+            r"stage: .*ending\.fpk",
+            r"demo: gc_p06_010_final finished at frame",
+            r"controller: step 28 -> 33",
+        ],
+        "forbid": CONCEPT_LIVE_FORBID,
+    },
+    # Boot from an isolated save twice, without a forced floor or tier. Quitting in the new hall must not
+    # advance the counter. Continuing the same slot must return to that hall and count only the final demo.
+    "concept_ng3_resume": {
+        "optional": True,
+        "gameplus": True,
+        "save": True,
+        "save_files": {"PT_Save_Data0": CONCEPT_NG3_SAVE},
+        "frames": 30000,
+        "args": ["--audio-offline"],
+        "route": ["start", "f160", "exit", "concept_checkpoint"],
+        "relaunch": {"frames": 26000, "route": ["concept_play"]},
+        "expect": [
+            r"save: loaded floor f120 \(game\+ 1, finishes 3\)",
+            r"floor: NextFloor f160 -> ending",
+            r"concept: started Concept Movie loop \(from_ng3_door=1\)",
+            r"save: slot \d+ written \(floor concept, .* finishes 3\)",
+            r"game: stopped at frame \d+: step 36, floor concept",
+            r"walkthrough: relaunch",
+            r"save: loaded floor concept \(game\+ 1, finishes 3\)",
+            r"concept: started Concept Movie loop \(from_ng3_door=1\)",
+            *CONCEPT_LIVE_BEATS,
+            r"concept: loop finished \(from_ng3=1\), continuing into original ending sequence",
+            r"stage: .*ending\.fpk",
+            r"demo: gc_p06_010_final finished at frame",
+            r"game\+: finish 4 counted",
+            r"save: slot \d+ written \(floor f000, .* finishes 4\)",
+            r"controller: step 28 -> 33",
+        ],
+        "forbid": [
+            *CONCEPT_LIVE_FORBID,
+            (r"save: loaded floor f120", r"demo: gc_p06_010_final finished at frame", r"game\+: finish \d+ counted"),
+            (r"game\+: finish 4 counted", r"game: stopped", r"game\+: finish (?!4 )\d+ counted"),
+        ],
+    },
+    # The school owns its framing and gait temporarily. Exercise both
+    # controller navigation and direct writes against a private settings file.
+    "concept_threshold": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 30000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "work_files": {"pt.ini": b"[display]\nletterbox = 2\n[accessibility]\nhouse_sprint = 1\n"},
+        "route": ["concept_threshold"],
+        "expect": [
+            r"concept: loaded toy set .*emitters=[1-9]\d+",
+            r"input script camera: .*vfov 54\.879",
+            r"PC setting pc_house_sprint disabled",
+            r"PC setting pc_photo_letterbox disabled",
+            r"pcset pc_house_sprint locked by scene",
+            r"pcset pc_photo_letterbox locked by scene",
+            r"input script seq frame .*feet \(-?0\.\d+ 0\.00 6\.5\d\)",
+            r"input script camera: .*vfov 54\.879",
+            r"input script seq frame .*feet \(-?0\.\d+ 0\.00 6\.5\d\)",
+            r"P1C_EVENT:p1c_started", r"P1C_EVENT:p1c_finished",
+            r"input script seq frame .*feet \(-?0\.\d+ 0\.00 6\.5\d\)",
+            r"P1C_EVENT:threshold_open", r"P1C_EVENT:worms_burst_started",
+            r"input script seq frame .*feet \(-?0\.\d+ 0\.00 [78]\.\d+\)",
+            r"input script camera: .*vfov 54\.879",
+            r"input script: 7 expectations, 0 failed",
+        ],
+        "forbid": [
+            (r"concept: started", r"P1C_EVENT:threshold_open", r"P1C_POS:.*z=([7-9]|1\d)\.|S1G_EVENT:gaze"),
+            (r"concept: started", r"game: stopped", r"concept: sprint on|input script: stuck|stack traceback"),
+        ],
+    },
+    "concept_controls": {
+        "optional": True, "start_floor": "f010", "frames": 6000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "work_files": {"pt.ini": b"[display]\nletterbox = 2\n[accessibility]\nhouse_sprint = 1\n"},
+        "route": ["concept_controls"],
+        "expect": [r"PC setting pc_house_sprint enabled", r"PC setting pc_photo_letterbox enabled",
+                   r"PC setting pc_house_sprint holds pc_off", r"PC setting pc_photo_letterbox holds pc_off",
+                   r"input script: 6 expectations, 0 failed"],
+    },
+    "concept_corner": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 16000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_corner"],
+        "expect": [
+            r"P1C_EVENT:threshold_open", r"P1C_POS:.*z=15\.[234]\d+,phase=corridor",
+            r"S1G_EVENT:gaze x=0\.\d+ z=15\.[34]\d", r"S1G_EVENT:slug_retract", r"S1G_EVENT:child_sprawled",
+        ],
+        "forbid": [
+            (r"concept: started", r"P1C_POS:.*z=15\.[234]\d+,phase=corridor", r"S1G_EVENT:gaze|phase=toys"),
+            (r"S1G_EVENT:gaze", r"game: stopped", r"phase=corridor|input script: stuck|stack traceback"),
+        ],
+    },
+    "concept_turn": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 16000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_turn"],
+        "expect": [
+            r"S1G_EVENT:gaze", r"HSH_EVENT:hand_reach_started",
+            r"input script camera: .*fwd \(0\.98\d+ -0\.18\d+ 0\.03\d+\).*vfov 54\.879",
+            r"HSH_EVENT:toy_chase_started", r"HSH_EVENT:end_chase_started",
+            r"input script camera: .*fwd \(0\.03\d+ -0\.18\d+ -0\.98\d+\).*vfov 54\.879",
+        ],
+    },
+    "concept_late_stop": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 16000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_late_stop"],
+        "expect": [
+            r"HSH_EVENT:end_chase_started", r"concept: sprint on",
+            r"input script seq frame \d+: step 36 floor concept .*feet \(-?0\.\d+ 0\.00 -1[56]\.\d+\)",
+            r"HSH_EVENT:grab_started", r"HSH_EVENT:grab_caught", r"END_EVENT:on_chase_caught",
+        ],
+        "forbid": [
+            (r"HSH_EVENT:end_chase_started", r"game: stopped", r"HSH_EVENT:planted|END_EVENT:on_flying_door|HSH_EVENT:chase_escaped"),
+        ],
+    },
+    "concept_standoff": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 30000,
+        "args": ["--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_standoff"],
+        "expect": [
+            r"HSH_EVENT:end_chase_started", r"concept: sprint on", r"END_EVENT:on_lamp_off",
+            r"END_EVENT:on_flying_door", r"END_EVENT:door_stuck_on_wall",
+            r"HSH_EVENT:planted z=-11\.440 gap=(?:[89]|10)\.",
+            r"END_EVENT:on_wall_door_open", r"HSH_EVENT:chase_escaped",
+            r"HSH_EVENT:far_crawl_started", r"END_EVENT:door_fully_open", r"HSH_EVENT:far_crawl_finished",
+            r"game: stopped at frame \d+: step 36, floor concept",
+        ],
+        "forbid": [
+            (r"END_EVENT:on_flying_door", r"game: stopped", r"HSH_EVENT:grab|END_EVENT:on_chase_caught|END_POS:.*gap=[0-5]\."),
+            (r"HSH_EVENT:chase_escaped", r"game: stopped", r"concept: sprint on|input script: stuck|stack traceback"),
+        ],
+    },
+    # Two long ambience splices, a retreat and a look over the shoulder.
+    # Keep both --shots and --audio-capture for check_passage.py.
+    "concept_passage": {
+        "optional": True, "gameplus": True, "start_floor": "concept", "frames": 40000,
+        "args": ["--render-all", "--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_passage"],
+        "expect": [
+            r"concept: started Concept Movie loop \(from_ng3_door=0\)",
+            r"expect ok frame \d+: brightness 5",
+            r"P1C_EVENT:on_door_slam", r"P1C_EVENT:threshold_open", r"P1C_EVENT:worms_burst_started",
+            r"P1E_EVENT:arch_revealed", r"P1E_EVENT:hall_lit",
+            r"input script seq frame .*feet \(-?0\.\d+ 0\.00 6\.5\d\)",
+            r"ROOM_EVENT:windup", r"input script seq frame .*feet \(-?0\.\d+ 0\.00 9\.\d+\)",
+            r"TOY_EVENT:chuckle", r"S1G_EVENT:gaze", r"S1G_EVENT:child_collapse",
+            r"S1G_EVENT:child_sprawled$", r"HSH_EVENT:loom_started",
+        ],
+        "forbid": [
+            (r"concept: started", r"P1C_EVENT:on_door_slam", r"P1E_EVENT:|TOY_EVENT:chuckle"),
+            (r"P1E_EVENT:hall_lit", r"HSH_EVENT:loom_started", r"P1E_EVENT:arch_revealed|P1C_EVENT:on_door_slam"),
+        ],
+    },
+    # Full-speed free camera, including the second look at the basement.
+    # Keep the 31 measurement frames with --shots DIR for check_lighting.py.
+    "concept_lighting": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "concept",
+        "frames": 40000,
+        "demo_rate": 1.0,
+        "args": ["--render-all", "--audio-offline", "--no-update-check", "--no-mods"],
+        "route": ["concept_lighting"],
+        "expect": [
+            r"concept: started Concept Movie loop \(from_ng3_door=0\)",
+            r"expect ok frame \d+: brightness 5",
+            *CONCEPT_LIVE_BEATS,
+            r"concept: loop finished \(from_ng3=0\), continuing into original ending sequence",
+            r"demo: gc_p06_010_final finished at frame",
+            r"controller: step 28 -> 33",
+            r"game: stopped at frame \d+: step 33, floor ending",
+        ],
+        "forbid": CONCEPT_LIVE_FORBID,
+    },
+    # The turn is driven by looking from the arch and then by time. Staying
+    # still should trigger a grab without any movement into the toy hallway.
+    "concept_stationary": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "concept",
+        "frames": 16000,
+        "args": ["--audio-offline"],
+        "route": ["concept_1g"],
+        "expect": [
+            r"concept: loaded toy set models/toy_set_v\d+\.glb .*dynamics=15,",
+            r"concept: started Concept Movie loop \(from_ng3_door=0\)",
+            *CONCEPT_TURN_BEATS,
+            # Stay at the arch until the chase is actually running.
+            r"input script seq frame \d+: step 36 floor concept .*feet \(-?0\.\d+ 0\.00 16\.\d+\)",
+            r"HSH_EVENT:grab_started",
+            r"HSH_EVENT:grab_caught",
+            r"END_EVENT:on_chase_caught",
+        ],
+        "forbid": [
+            (r"concept: started", r"game: stopped", r"input script: stuck|HSH_EVENT:end_chase_started|END_EVENT:fade_started|concept: sprint on"),
+        ],
+    },
+    # Let the pursuing arm reach the player, watch the full catch, and
+    # finish from the local checkpoint. The fixed wait uses real demo time.
+    "concept_recovery": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "concept",
+        "frames": 16000,
+        "demo_rate": 1.0,
+        "args": ["--audio-offline"],
+        "route": ["concept_chase"],
+        "expect": [
+            r"HSH_EVENT:end_chase_started",
+            r"HSH_EVENT:grab_started",
+            r"END_EVENT:on_chase_caught",
+            r"demo: gc_p07_030 finished",
+            r"END_EVENT:lisa_jumpscare_respawn",
+            r"concept: sprint on",
+            r"input script seq frame \d+: step 36 floor concept .*feet \(-?0\.\d+ 0\.00 -[89]\.\d+\)",
+            r"END_EVENT:on_flying_door",
+            r"END_EVENT:on_wall_door_open",
+            r"HSH_EVENT:chase_escaped",
+            r"HSH_EVENT:far_crawl_started",
+            r"END_EVENT:entered_stairwell",
+            r"END_EVENT:basement_door_open",
+            r"concept: loop finished \(from_ng3=0\)",
+            r"stage: .*ending\.fpk",
+        ],
+        "forbid": [
+            (r"END_EVENT:lisa_jumpscare_respawn", r"concept: loop finished", r"HSH_EVENT:grab_started|input script: stuck"),
+        ],
+    },
+    # Adjacent tiers must still play the stock sequence with all the
+    # optional content present and enabled.
+    **{f"concept_skip_ng{tier}": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "f120",
+        "frames": 12000,
+        "env": {"PT_GAMEPLUS_TIER": str(tier)},
+        "args": ["--audio-offline"],
+        "route": ["start", "f160", "exit"],
+        "expect": [
+            r"floor: NextFloor f160 -> ending",
+            r"controller: ChangeGameStep\(GotoEnding\)",
+            r"stage: .*ending\.fpk",
+        ],
+        "forbid": [
+            (r"startup:", r"game: stopped", r"started Concept Movie loop"),
+        ],
+    } for tier in (2, 4)},
+    # The loop browser's concept entry in the release game: a save finished four times (New Game+ 3 done before 1.1.4) and a profile
+    # with the night unlocked whose save was reset both open it without another run; three finishes leave it locked.
+    **{f"concept_browser_{name}": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": files,
+        "work_files": {"pt.ini": f"[progress]\ngame_finished = {ini[0]}\nloops_reached = {ini[1]}\nnight_unlocked = {ini[2]}\n".encode()},
+        "frames": 6000,
+        "args": ["--release-locks", "--audio-offline", "--no-update-check"],
+        "route": ["concept_browser_locked" if name == "locked" else "concept_browser_open"],
+        "expect": [
+            *([] if name == "locked" else [
+                r"loop browser: pc_loop_concept reached in play, its entry unlocks",
+                r"loop browser: selected concept",
+                r"concept: started Concept Movie loop \(from_ng3_door=0\)",
+            ]),
+            r"input script: \d+ expectations, 0 failed",
+        ],
+    } for name, files, ini in (
+        ("ng4", {"PT_Save_Data0": ARCHIVE_BACKFILL_SAVE[:0x74] + (4).to_bytes(4, "little") + ARCHIVE_BACKFILL_SAVE[0x78:]}, (1, "3ffff", 0)),
+        ("reset", {}, (1, "3ffff", 1)),
+        ("locked", {"PT_Save_Data0": ARCHIVE_BACKFILL_SAVE}, (0, "0", 0)),
+    )},
+    # Survive the Night opens (NG+ State "Finished") only as the last loop's door is left with its puzzle solved at New Game+ 4. The
+    # loop browser's final loop counts, its Ending entry and its concept loop do not.
+    **{f"finished_browser_{name}": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": {"PT_Save_Data0": ARCHIVE_BACKFILL_SAVE[:0x74] + (4).to_bytes(4, "little") + ARCHIVE_BACKFILL_SAVE[0x78:]},
+        "work_files": {"pt.ini": b"[progress]\ngame_finished = 1\nloops_reached = 3ffff\n"},
+        "frames": frames,
+        "args": ["--release-locks", "--audio-offline", "--no-update-check"],
+        "route": route,
+        "expect": [*expect, r"input script: \d+ expectations, 0 failed"],
+        "forbid": forbid,
+    } for name, frames, route, expect, forbid in (
+        ("last", 40000, ["finished_browser_last", "f160", "exit", "survival_unlock_after"], [
+            r"loop browser: entered f160 \(the Endf120 checkpoint\); normal saving resumed",
+            r"floor: NextFloor f160 -> ending",
+            r"loop browser: the survival night's entry unlocks \(the last loop's door opens onto the night\)",
+            r"loop browser: the survival night's unlock written to pt\.ini",
+        ], []),
+        ("ending", 12000, ["finished_browser_none"], [r"demo: gc_p06_010_final"],
+         [(r"startup:", r"game: stopped", r"the survival night's entry unlocks|game\+: finish \d+ counted")]),
+        ("concept", 30000, ["finished_browser_concept", "concept_play", "finished_browser_concept_after"],
+         [r"concept: started Concept Movie loop \(from_ng3_door=0\)", r"concept: loop finished \(from_ng3=0\)", r"stage: .*ending\.fpk"],
+         [(r"startup:", r"game: stopped", r"the survival night's entry unlocks|game\+: finish \d+ counted")]),
+    )},
+    # When local Concept Movie content is absent, NG+3's final door must behave identically to stock (straight to ending.fpk).
+    "concept_absent": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "f120",
+        "frames": 25000,
+        "env": {"PT_GAMEPLUS_TIER": "3"},
+        "args": ["--audio-offline", "--concept-dir", str(REPO / "nonexistent_concept_dir")],
+        "route": ["start", "f160", "exit"],
+        "expect": [
+            r"floor: NextFloor f160 -> ending",
+            r"controller: ChangeGameStep\(GotoEnding\)",
+            r"stage: .*ending\.fpk",
+        ],
+        "forbid": [
+            (r"startup:", r"zzz never", r"started Concept Movie loop"),
         ],
     },
     # tier 4, the tier 3 route: the unused roach demos beside their used siblings (f060, both f050 passes, f070), the man's footsteps
@@ -1892,6 +2279,75 @@ SCENARIOS = {
             r"controller: step 31 -> 29",
             r"controller: step 30 -> 17",
             r"controller: ChangeGameStep\(StartGame\)",
+            r"input script: \d+ expectations, 0 failed",
+        ],
+    },
+    # a new install, Game+ off: the end of the credits still offers the street, and the way back to the house asks about Game+; Yes
+    # turns it on for the run that follows
+    "gameplus_offer_yes": {
+        "gameplus": True,
+        "new_install": True,
+        "pad": True,
+        "start_floor": "f010",
+        "frames": 12000,
+        "route": ["gameplus_offer_walk", "gameplus_offer_yes"],
+        "expect": [
+            r"game\+: finished flag set \(save tag\)",
+            r"street: credits finished, walk offered",
+            r"expect ok .*: PC settings cursor on pc_street_walk",
+            r"street: offer answered: restart",
+            r"street: walk started",
+            r"ui: return to the house selected from Options",
+            r"game\+: offered on the way back to the house",
+            r"controller: step 31 -> 37",
+            r"expect ok .*: PC settings cursor on pc_game_plus_yes",
+            r"game\+: offer answered: on",
+            r"controller: step 37 -> 29",
+            r"controller: ChangeGameStep\(StartGame\)",
+            r"game\+: setting on from this loop \(tier 1\)",
+            r"input script: \d+ expectations, 0 failed",
+        ],
+    },
+    # the whole way: a new install finishes the game from f120, walks the street from the question and turns Game+ on at the way back
+    "gameplus_offer_finish": {
+        "optional": True,
+        "gameplus": True,
+        "new_install": True,
+        "pad": True,
+        "start_floor": "f120",
+        "frames": 60000,
+        "route": ["f120", "start", "f160", "exit", "gameplus_offer_finish", "gameplus_offer_yes"],
+        "expect": [
+            r"floor: NextFloor f160 -> ending",
+            r"game\+: finished flag set \(save tag\)",
+            r"street: credits finished, walk offered",
+            r"street: offer answered: walk the street",
+            r"street: walk started",
+            r"controller: step 31 -> 37",
+            r"game\+: offer answered: on",
+            r"controller: step 37 -> 29",
+            r"game\+: setting on from this loop \(tier 1\)",
+            r"input script: \d+ expectations, 0 failed",
+        ],
+    },
+    # the same answered with Not now, then with Esc on the next way back: it stays off
+    "gameplus_offer_no": {
+        "gameplus": True,
+        "new_install": True,
+        "pad": True,
+        "start_floor": "f010",
+        "frames": 16000,
+        "route": ["gameplus_offer_walk", "gameplus_offer_no"],
+        "expect": [
+            r"game\+: offered on the way back to the house",
+            r"expect ok .*: PC settings cursor on pc_update_no",
+            r"game\+: offer answered: stays off",
+            r"controller: step 37 -> 29",
+            r"controller: ChangeGameStep\(StartGame\)",
+            r"expect ok frame \d+: game\+ tier 0",
+            r"game\+: offered on the way back to the house",
+            r"game\+: offer answered: stays off",
+            r"controller: step 37 -> 29",
             r"input script: \d+ expectations, 0 failed",
         ],
     },
@@ -2714,6 +3170,13 @@ def run(name, scenario, exe, game, demo_rate, keep, shots, pad=False, pt_args=()
         if livesplit:
             data = data.replace(b"{livesplit_port}", str(livesplit.port).encode())
         (work / file_name).write_bytes(data)
+    # a new install starts with Game+ off: the scenarios of its content turn it on, except those about the default ("new_install")
+    if not scenario.get("new_install") and (scenario.get("gameplus") or "PT_GAMEPLUS_TIER" in scenario.get("env", {}) or
+                                            "sgameplus" in route.read_text(encoding="utf-8")):
+        ini = work / "pt.ini"
+        text = ini.read_bytes() if ini.exists() else b""
+        if b"game_plus" not in text:
+            ini.write_bytes(b"[game]\ngame_plus = 1\n" + text)
     cmd = [str(exe), "--game", str(game), "--headless", *save, "--frames", str(scenario["frames"]), "--demo-rate",
            str(scenario.get("demo_rate", demo_rate)),
            "--input-script", str(route), "--width", "1280", "--height", "720", "--seed", str(scenario.get("seed", 1))]

@@ -85,8 +85,6 @@ def main():
     parser.add_argument("--build", default=str(REPO / "build" / "macos"))
     parser.add_argument("--out", default=str(REPO / "dist"))
     parser.add_argument("--exe", help="Explicit executable: pt_release for the release 1.0 game (PT_RELEASE_LOCKS); shipped as pt")
-    parser.add_argument("--game", default=str(REPO / "game" / "CUSA01127"),
-                        help="the game files, for the loop browser previews (shot by the bundled game, --make-loop-previews)")
     parser.add_argument("--no-zip", action="store_true", help="leave the bundle unzipped")
     parser.add_argument("--extractor", help="the PKG extraction helper published for this Mac (tools/ci/publish_extractor.py --single-file "
                                             "--rid osx-arm64 or osx-x64); its LGPL notices are read from <folder>-notices")
@@ -119,6 +117,8 @@ def main():
     # the survival night's guns, pickups, reload poses and sounds (assets/survival), read from ExecutableDir() / "survival"
     if (build / "survival").is_dir():
         shutil.copytree(build / "survival", resources / "survival")
+    # the concept film's loop (assets/concept), read from ExecutableDir() / "concept"
+    shutil.copytree(build / "concept", resources / "concept")
     # the port's data pack (src/engine/fs/data_pack.h), read from ExecutableDir(), which is Contents/Resources in the app
     if (build / "extras.pak").is_file():
         shutil.copy2(build / "extras.pak", resources / "extras.pak")
@@ -167,19 +167,8 @@ def main():
         shutil.copytree(notices, resources / "licenses" / "PT.PkgExtract")
     else:
         print("no PKG extraction helper (--extractor): a PKG chosen on the first-run screen cannot be extracted, only an extracted folder works")
-    # the loop browser's previews are shot by the bundled game itself (tools/package.py does the same for Windows)
-    if Path(args.game).is_dir():
-        previews = resources / "loop-previews"
-        subprocess.run([str(contents / "MacOS" / "pt"), "--make-loop-previews", str(previews), "--game", args.game], cwd=resources,
-                       check=True, timeout=1800)
-        shots = sorted(previews.glob("loop-*.png"))
-        print(f"loop browser previews: {len(shots)}")
-        if len(shots) != 18 or not (previews / "version.txt").is_file():
-            sys.exit(f"loop browser previews incomplete: {len(shots)} of 18, see {previews / 'capture.log'}")
-        for extra in ("capture.txt", "capture.log", "preview.ini"):
-            (previews / extra).unlink(missing_ok=True)
-    else:
-        print(f"loop browser previews skipped: no game files at {args.game}")
+    # the loop browser's previews, as tools/package.py copies them
+    shutil.copytree(REPO / "assets" / "loop-previews", resources / "loop-previews")
     sign(app)
     if args.no_zip:
         print(app)

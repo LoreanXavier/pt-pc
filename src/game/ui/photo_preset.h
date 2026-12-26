@@ -30,5 +30,6 @@ float PhotoAspectRatio(PhotoAspectPreset preset, float source_aspect);
 PhotoCropRect PhotoCropForAspect(float source_aspect, float target_aspect);
 float PhotoCropFovYDegrees(float fov_y_degrees, PhotoCropRect crop);
 PhotoExtent PhotoCaptureExtent(uint32_t source_width, uint32_t source_height, PhotoAspectPreset aspect, PhotoResolution resolution);
+PhotoExtent PhotoCaptureExtent(uint32_t source_width, uint32_t source_height, PhotoCropRect crop, PhotoResolution resolution);
 
 }

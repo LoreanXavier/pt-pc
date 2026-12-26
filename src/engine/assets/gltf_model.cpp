@@ -346,6 +346,22 @@ private:
                     if (const json::Value* index = extras->Find("pt_material_index"); index && index->IsNumber()) {
                         material.vectors.emplace_back("MatParamIndex_0", glm::vec4(static_cast<float>(index->number), 0.0f, 0.0f, 0.0f));
                     }
+                    if (const json::Value* native = extras->Find("pt_native"); native && native->IsObject()) {
+                        if (const json::Value* textures = native->Find("textures"); textures && textures->IsObject()) {
+                            for (const auto& [name, value] : textures->object) {
+                                if (value.IsString() && !value.string.empty()) material.textures.emplace_back(name, value.string);
+                            }
+                        }
+                        if (const json::Value* vectors = native->Find("vectors"); vectors && vectors->IsObject()) {
+                            for (const auto& [name, value] : vectors->object) {
+                                glm::vec4 v(0.0f);
+                                for (size_t c = 0; c < 4 && c < value.Size(); ++c) v[static_cast<int>(c)] = static_cast<float>(value.At(c)->number);
+                                const std::string key = name;
+                                std::erase_if(material.vectors, [&key](const auto& entry) { return entry.first == key; });
+                                material.vectors.emplace_back(key, v);
+                            }
+                        }
+                    }
                 }
             }
             for (const auto& [name, path] : material.textures) {

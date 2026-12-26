@@ -1,0 +1,15 @@
+# Stop a step short of triggering the flying door. The last reach must
+# not leave the player safe here while the door is still waiting.
+sstep 36
+swait 20
+sconcept_state end_chase_live 0
+sface 0 1.36 -21.40
+sstick 0 1 321
+slog
+sface 0 1.3 -7.7
+swait 62
+sshot {shots}/approach.png
+swait 208
+slog
+swait 15
+squit

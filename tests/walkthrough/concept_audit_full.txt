@@ -1,0 +1,90 @@
+# Round 16 Full Normal-Trigger-Flow Playthrough Audit (no teleporting / no sconcept_state)
+sstep 36
+swait 30
+slog
+# --- Segment 1A/1B: Opening corridor, test spawn door rattle & wall collisions ---
+sface 0.064 1.00 -1.60
+swait 6
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_01_spawn_door.png
+saction
+swait 10
+sface -1.10 1.80 2.10
+swait 6
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_02_window1.png
+sface 0.0 1.4 6.0
+sstick -1 0 30
+sstick 1 0 30
+slog
+# Walk down Seg 1 to Door 2
+goto 0.35 0.0 6.42 600
+swait 120
+# --- Segment 1C: Look down into Door 2 gap, trigger Shot 1C with zoom ---
+sface 2.002 0.24 6.20
+swait 30
+szoom 1
+swait 110
+slog
+szoom 0
+swait 290
+slog
+# Test locked Door 2 rattle post-slam
+sface 1.18 1.0 6.40
+saction
+swait 15
+# --- Segment 1D/1E: Walk down swarm corridor to corner turn (check Z=15.5 seam) ---
+goto 0.0 0.0 11.5 600
+slog
+goto 0.0 0.0 15.2 500
+sface -0.97 1.30 15.50
+swait 4
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_03_z155_seam.png
+# Clear the arch, facing away. Wait, then look at the child without moving.
+goto 0.0 0.0 16.71 970
+sface 0.05 1.34 17.56
+swait 110
+slog
+sface -4.07 0.84 16.49
+swait 67
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_04_flash_still.png
+swait 101
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_04_floor.png
+swait 174
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_04_reach.png
+swait 82
+slog
+# Run back through the bend and down the long corridor, staying in control.
+goto 0.0 0.0 -10.60 1200
+sface 0.0 1.2 -5.8
+swait 7
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_05_end_chase_lookback.png
+goto 0.0 0.0 -18.85 1480
+sface 0.93 1.26 -20.69
+swait 369
+slog
+goto 0.15 0.0 -20.95 370
+sface 0.0 1.1 -2.50
+swait 22
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_06_far_crawl_live.png
+swait 80
+sface 2.83 0.54 -20.70
+swait 18
+goto 1.92 0.03 -20.70 330
+slog
+# Waiting longer than the former automatic fade must leave the stairs playable.
+swait 390
+slog
+sface 4.0 -0.90 -20.70
+swait 12
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_07_stairwell.png
+goto 4.54 -1.84 -20.70 520
+sface 6.65 -1.38 -20.70
+swait 21
+slog
+goto 6.18 -2.56 -20.70 460
+sface 6.65 -1.43 -20.70
+swait 38
+sshot F:/Projects/pt-109-hdr/ref/concept/engine_int/audit_r21/live_08_basement_door.png
+swait 138
+sstep 28
+slog
+squit

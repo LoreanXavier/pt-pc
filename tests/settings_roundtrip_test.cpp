@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         {"camera.roll", [](auto& s) { s.camera.roll = 0.0f; }},
         {"extras.vhs", [](auto& s) { s.extras.vhs = true; }},
         {"camera.third_person", [](auto& s) { s.camera.third_person = true; }},
-        {"game.game_plus", [](auto& s) { s.game.game_plus = false; }},
+        {"game.game_plus", [](auto& s) { s.game.game_plus = true; }},
         {"audio.volume", [](auto& s) { s.audio.volume = 1.7f; }},
         {"voice.device", [](auto& s) { s.voice.device = "Microphone (USB Audio Device)"; }},
         {"voice.key", [](auto& s) { s.voice.key = "J"; }},
@@ -225,8 +225,10 @@ int main(int argc, char** argv) {
     Check("vr resolution scale clamped", odd.vr.resolution_scale == 2.0f);
     Check("vr snap nan is the default", odd.vr.snap_degrees == 30.0f);
     Check("vr off by default", !pt::AppSettings{}.vr.enabled);
-    Check("game plus on by default", pt::AppSettings{}.game.game_plus);
-    Check("game plus off reads", !LoadText(ini, "[game]\ngame_plus = 0\n").game.game_plus);
+    Check("game plus off on a new install", !pt::AppSettings{}.game.game_plus && !LoadText(ini, "[display]\nvsync = 1\n").game.game_plus);
+    Check("game plus on reads", LoadText(ini, "[game]\ngame_plus = 1\n").game.game_plus);
+    Check("a finished pt.ini from before the key keeps game plus", LoadText(ini, "[progress]\ngame_finished = 1\n").game.game_plus);
+    Check("a finished pt.ini with game plus off keeps it off", !LoadText(ini, "[game]\ngame_plus = 0\n[progress]\ngame_finished = 1\n").game.game_plus);
     Check("gyro clamped", odd.accessibility.gyro == 2);
     Check("gyro sensitivity nan is the default", odd.accessibility.gyro_sensitivity == 1.0f);
     Check("gyro tightening nan is the default", odd.accessibility.gyro_tightening == 4.0f);

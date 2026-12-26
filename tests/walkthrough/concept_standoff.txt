@@ -1,0 +1,19 @@
+# Run continuously to the wall. Watch until the hand has left the light.
+sstep 36
+swait 20
+sconcept_state end_chase_live 0
+sface 0 1.36 -21.40
+sstick 0 1 432
+slog
+sface 0 1.32 -8.8
+swait 78
+sshot {shots}/plant.png
+swait 120
+sshot {shots}/reach.png
+swait 135
+sshot {shots}/release.png
+swait 400
+slog
+sshot {shots}/empty.png
+swait 3
+squit

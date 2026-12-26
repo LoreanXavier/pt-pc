@@ -51,6 +51,12 @@ public:
     virtual bool Init(gpu::Device& device, gpu::BindingLayoutHandle textures_layout, gpu::BindingLayoutHandle frame_layout) = 0;
     virtual void Shutdown() = 0;
     virtual void Forget(const GpuMesh& mesh) = 0;
+    virtual void ForgetBatch(std::span<const GpuMesh* const> meshes, bool already_idle = false) {
+        (void)already_idle;
+        for (const GpuMesh* m : meshes) {
+            if (m) Forget(*m);
+        }
+    }
     virtual bool Build(gpu::CommandList& cmd, uint32_t slot, std::span<const RtCaster> casters) = 0;
     virtual void SetEffects(std::span<const Vertex> vertices, std::span<const uint32_t> indices, uint8_t mask = 64u) {
         (void)vertices;
@@ -86,6 +92,7 @@ public:
     bool Init(gpu::Device& device, gpu::BindingLayoutHandle textures_layout, gpu::BindingLayoutHandle frame_layout) override;
     void Shutdown() override;
     void Forget(const GpuMesh& mesh) override;
+    void ForgetBatch(std::span<const GpuMesh* const> meshes, bool already_idle = false) override;
     bool Build(gpu::CommandList& cmd, uint32_t slot, std::span<const RtCaster> casters) override;
     void SetEffects(std::span<const Vertex> vertices, std::span<const uint32_t> indices, uint8_t mask = 64u) override;
     bool Valid(uint32_t slot) const override { return slots_[slot].valid; }

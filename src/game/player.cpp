@@ -564,11 +564,17 @@ void Player::UpdateZoom(float dt, const PlayerFrameContext& context) {
     if (!context.nazo_action_armed && !context.big_zoom) {
         rate_k = zoom_target_ + 0.5f;
     } else {
-        zoom_target_ = 2.0f;
-        rate_k = 2.5f;
+        zoom_target_ = context.nazo_action_armed ? 2.0f : std::max(kZoomHeld, context.big_zoom_target);
+        rate_k = zoom_target_ + 0.5f;
     }
-    const float speed = std::max(1.5f, rate_k);
-    const bool want = published_read_.standing && (HeldButtons() & kPadZoom);
+    float speed = std::max(1.5f, rate_k);
+    const bool held = (HeldButtons() & kPadZoom) != 0;
+    const bool lean = !held && context.lean_zoom > 1.0f;
+    const bool want = published_read_.standing && (held || lean);
+    if (lean && want) {
+        zoom_target_ = context.lean_zoom;
+        speed = 0.90f;
+    }
     zooming = want;
     if (want) {
         zoom_active_ = true;
@@ -820,8 +826,8 @@ void Player::UpdateDrawPose(float dt, const CollisionWorld& world) {
         if (strafe_weight_ < 0.1f || std::abs(stride_way_.x) > 0.3f) strafe_left_ = strafe_weight_ < 0.1f ? stride_way_.x > 0.0f : strafe_left_;
         if (strafe_primed_ && cycle > 0.0f && strafe_weight_ > 0.0f) {
             const glm::vec3 side_line = RotateYaw(body_yaw_, glm::vec3(1.0f, 0.0f, 0.0f));
-            const float gone = std::abs(glm::dot(now - strafe_last_, side_line));
-            strafe_phase_ += std::min(gone, 0.2f) / cycle;
+            const float gone = glm::dot(now - strafe_last_, side_line) * (strafe_left_ ? 1.0f : -1.0f);
+            strafe_phase_ += std::clamp(gone, -0.2f, 0.2f) / cycle;
             strafe_phase_ -= std::floor(strafe_phase_);
         }
         strafe_last_ = now;
@@ -1064,7 +1070,7 @@ Camera Player::MakeCamera() const {
     camera.roll = roll_ + look_roll_;
     const float focal = params.focal_length * zoom;
     camera.fov_y = 2.0f * std::atan(kFilmHeightMm * 0.5f / focal);
-    camera.near_plane = 0.05f + 0.09f * std::max(zoom - 1.0f, 0.0f);
+    camera.near_plane = 0.05f + 0.09f * std::clamp(zoom - 1.0f, 0.0f, 1.0f);
     return camera;
 }
 

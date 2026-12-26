@@ -372,7 +372,7 @@ private:
         float age = 0.0f;
     };
     struct Debris {
-        enum class Kind : uint8_t { Casing, Shell, Magazine, Blood, Spark, Mist, PipeHead, PipeTail, Heal } kind = Kind::Casing;
+        enum class Kind : uint8_t { Casing, Shell, Magazine, Blood, Spark, Mist, PipeHead, PipeTail, Heal, Smoke } kind = Kind::Casing;
         uint32_t id = 0;
         glm::vec3 position{0.0f};
         glm::vec3 velocity{0.0f};
@@ -436,6 +436,8 @@ private:
         bool shell_pending = false;
         float trigger = -1.0f;
         bool cases_out = false;
+        bool item_home = false;
+        bool opened = false;
         bool slide_locked = false;
         bool chambered = true;
         float since_shot = 10.0f;
@@ -467,6 +469,7 @@ private:
     uint32_t PlanEvents();
     void UpdateEnemies(float dt);
     void PoseEnemy(Enemy& e, float dt);
+    void StoopMother(Enemy& e, float distance);
     void PoseLisa(Enemy& e, std::string_view motion, float rate, float dt);
     void UpdatePlayer(float dt, const InputState& input, const Camera& camera);
     void UpdateGun(float dt);
@@ -487,7 +490,7 @@ private:
     void StartWake(const std::string& banner_key, int banner_value);
     void UpdatePickups(float dt);
     void UpdateEffects(float dt);
-    void Drop(const glm::vec3& at, SurvivalPickupKind kind, SurvivalWeapon weapon);
+    void Drop(const glm::vec3& at, SurvivalPickupKind kind, SurvivalWeapon weapon, bool always = false);
     SurvivalWeapon AmmoNeeded();
     void Spray(const glm::vec3& at, const glm::vec3& dir, int count, float speed);
     void Bleed(Enemy& e, const glm::vec3& at, const glm::vec3& dir, bool head, float power);
@@ -496,6 +499,7 @@ private:
     void ApplyPhysical(Enemy& e, SurvivalPoser& poser, float dt);
     void StrikeBody(const Enemy& e, const glm::vec3& at, const glm::vec3& velocity, float radius);
     void Impact(const glm::vec3& at, const glm::vec3& normal);
+    void Puff(const glm::vec3& at, const glm::vec3& velocity, float size, float life, float bright);
     void Eject(Debris::Kind kind, const glm::mat4& gun, const glm::vec3& at);
     void SpawnHealEffect(const glm::vec3& feet);
     float GroundAt(const glm::vec3& p, float fallback) const;
@@ -567,6 +571,11 @@ private:
     int AliveEnemies() const;
     size_t TakeSkinSlot();
     float ShellStep() const;
+    float ReloadSeconds() const;
+    int RoundsGoingIn() const;
+    void DropReload();
+    void Knock(float back, float climb, float turn, float roll);
+    bool StyleAt(ReloadStyle& style, float& p) const;
     struct ReloadPose {
         glm::vec3 at{0.0f};
         glm::vec3 turn{0.0f};
@@ -790,6 +799,7 @@ private:
     void SaveCheckpoint(bool quiet = false);
     void LoadCheckpoint(const SurvivalCheckpoint& c);
     void KeepRecord();
+    int RunCredits() const;
 
     Game& game_;
     bool active_ = false;
@@ -815,12 +825,13 @@ private:
     uint32_t plan_rng_ = 0x6E164Bu;
     uint32_t night_seed_ = 1u;
     int daily_mutator_ = 0;
-    bool credits_paid_ = false;
+    int credits_paid_ = 0;
+    int credits_earned_ = 0;
+    int waves_cleared_ = 0;
+    int daily_date_ = 0;
     bool daily_goal_fresh_ = false;
     int missions_done_ = 0;
     int bosses_down_ = 0;
-    int last_payout_total_ = 0;
-    int last_payout_daily_ = 0;
     SurvivalWavePlan plan_;
     std::vector<Enemy> enemies_;
     std::vector<Pickup> pickups_;
@@ -834,9 +845,16 @@ private:
     float fire_buffer_ = 0.0f;
     float reload_timer_ = 0.0f;
     float reload_length_ = 0.0f;
+    float reload_base_ = 0.0f;
+    float reload_flourish_ = 0.0f;
+    uint32_t reload_voice_ = 0;
+    bool reload_first_ = false;
     bool reload_from_empty_ = false;
     float burst_timer_ = 0.0f;
     float muzzle_ = 0.0f;
+    float shot_age_ = 10.0f;
+    float barrel_smoke_ = 0.0f;
+    float barrel_wisp_ = 0.0f;
     float muzzle_roll_ = 0.0f;
     float muzzle_size_ = 1.0f;
     glm::vec3 muzzle_at_{0.0f};
@@ -900,6 +918,8 @@ private:
     glm::vec2 view_kick_speed_{0.0f};
     glm::vec2 gun_kick_{0.0f};
     glm::vec2 gun_kick_speed_{0.0f};
+    glm::vec2 gun_twist_{0.0f};
+    glm::vec2 gun_twist_speed_{0.0f};
     float bloom_ = 0.0f;
     float bob_phase_ = 0.0f;
     float bob_weight_ = 0.0f;

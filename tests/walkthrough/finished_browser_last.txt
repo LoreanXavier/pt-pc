@@ -1,0 +1,14 @@
+# New Game+ 4 with its night still locked: the loop browser's final loop counts as play, so its puzzle and door finish the run.
+swait 300
+sexpect gameplustier 4
+sexpect night 0
+sloop 15
+swait 10
+sstep 15
+swait 30
+goto 0 0 12.5
+swait 10
+sfree
+sbrowsed
+swait 90
+sexpect night 0

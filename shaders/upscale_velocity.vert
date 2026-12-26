@@ -41,6 +41,8 @@ void main() {
     if (draw.ids.w != 0xFFFFFFFFu && weight_sum > 0.0) {
         position = Skinned(draw.ids.w, weight_sum);
         previous = previous_skin != 0xFFFFFFFFu ? Skinned(previous_skin, weight_sum) : position;
+    } else if (draw.aux[0].w > 0.5 && in_color.a > 0.5) {
+        previous = in_color.xyz;
     }
     vec4 world = draw.model * vec4(position, 1.0);
     world.xyz += WaveOffset(draw.ids.y, in_uv0);

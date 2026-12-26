@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <glm/glm.hpp>
 
 #include "engine/platform/input.h"
@@ -33,6 +34,7 @@ private:
     int hovered_filter_ = -1;
     int hovered_card_ = -1;
     int hovered_action_ = -1;
+    std::array<uint32_t, 64> swatches_{};
 };
 
 }

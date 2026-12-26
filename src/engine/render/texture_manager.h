@@ -78,6 +78,17 @@ public:
     uint32_t FreeSlots() const { return static_cast<uint32_t>(free_.size()); }
     uint32_t LoadFox(const QarArchive& qar, const std::string& path, bool* ok = nullptr, bool raw = false);
     void PreloadModImages(const QarArchive& qar, std::span<const std::string> paths);
+    struct DecodedModImage {
+        std::string key;
+        std::string stem;
+        bool srgb = true;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<std::vector<uint8_t>> levels;
+    };
+    static bool DecodeModImageAsync(const std::string& path, DecodedModImage& out);
+    bool UploadDecodedModImage(const DecodedModImage& img);
+    bool HasTexture(const std::string& path) const;
     uint32_t LoadImageFile(const std::filesystem::path& path, const std::string& key);
     void DecodeAhead(const QarArchive& qar, const std::vector<std::string>& paths);
     uint32_t PumpDecoded(const QarArchive& qar, uint32_t count);

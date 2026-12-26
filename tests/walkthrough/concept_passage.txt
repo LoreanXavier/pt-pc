@@ -1,0 +1,77 @@
+# Wait at the shut classroom, watching the arch through zoom, then wait through two audio joins.
+sstep 36
+sexpect brightness 5
+swait 170
+sface 0.09 1.54 23
+sstick 0 1 440
+slog
+swait 90
+sshot {shots}/01gate.png
+sface -0.26 1.17 16.6
+swait 24
+sshot {shots}/02arch.png
+szoom 1
+swait 42
+sshot {shots}/03zoom.png
+szoom 0
+swait 28
+sface 1.93 0.37 6.2
+swait 214
+sshot {shots}/04face.png
+swait 117
+slog
+sface 1.14 1.18 6.37
+swait 102
+sshot {shots}/05burst.png
+swait 50
+sshot {shots}/06emerge.png
+swait 72
+sshot {shots}/07crawlers.png
+sface 0.07 1.29 17.4
+swait 39
+sshot {shots}/08after.png
+swait 91
+sshot {shots}/09held.png
+swait 180
+sshot {shots}/10waiting.png
+swait 570
+sshot {shots}/11hold.png
+swait 677
+sshot {shots}/12loop.png
+swait 466
+sshot {shots}/13stay.png
+slog
+# Approach and retreat through the light transition without replaying the classroom.
+goto 0.07 0 9.8 400
+sface 0.03 1.3 17.2
+swait 40
+sshot {shots}/14out.png
+goto 0.03 0 13.81 310
+swait 110
+sshot {shots}/15enter.png
+sface 0.08 1.39 7.2
+goto 0 0 9.15 367
+swait 115
+sshot {shots}/16again.png
+slog
+sface 0.06 0.6 16.95
+goto 0.075 0 14.82 385
+goto 0.075 0 16.46 378
+swait 35
+# Look back after the fall and hold for the first hand movement.
+sface -4.07 0.9 16.49
+swait 29
+sshot {shots}/17gaze.png
+swait 59
+sshot {shots}/18lit.png
+swait 68
+sshot {shots}/19fall.png
+swait 40
+sshot {shots}/20floor.png
+sface 0.08 1.28 8.3
+swait 15
+sshot {shots}/21back.png
+swait 55
+sshot {shots}/22raised.png
+slog
+squit

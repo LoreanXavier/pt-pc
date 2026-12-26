@@ -32,6 +32,7 @@ struct PhotoSettings {
     bool grain = true;
     bool grading = true;
     int aspect = static_cast<int>(PhotoAspectPreset::Off);
+    float fixed_aspect = 0.0f;
     PhotoResolution resolution = PhotoResolution::Native;
     PhotoColorFilter filter = PhotoColorFilter::Off;
     bool body = true;
@@ -53,6 +54,7 @@ struct PhotoPanelRow {
     bool can_decrease = false;
     bool can_increase = false;
     bool selected = false;
+    bool locked = false;
 };
 
 struct PhotoPanelView {

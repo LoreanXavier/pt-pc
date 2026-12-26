@@ -1,0 +1,46 @@
+sstep 36
+swait 30
+sconcept_state end_live 0
+swait 10
+slog
+sstick 0 -1 90
+slog
+sstick -1 0 60
+sstick 1 0 90
+slog
+sconcept_state end_chase_caught 0
+swait 1380
+slog
+goto 0.0 0.0 -10.5 800
+slog
+goto 0.0 0.0 -20.7 800
+slog
+sface 1.5 1.0 -20.7
+sstick 0 1 60
+slog
+sface -1.5 1.0 -20.7
+sstick 0 1 60
+sface 0.0 1.0 -22.5
+sstick 0 1 60
+slog
+swait 460
+slog
+goto 0.20 0.0 -20.96 300
+goto 1.92 0.03 -20.70 330
+sstick -1 0 40
+sstick 1 0 40
+slog
+goto 3.60 -1.25 -20.70 600
+sstick -1 0 40
+sstick 1 0 40
+slog
+goto 4.54 -1.84 -20.70 520
+sface 6.65 -1.38 -20.70
+swait 21
+slog
+goto 6.18 -2.56 -20.70 460
+sface 6.65 -1.43 -20.70
+swait 174
+sstep 28
+slog
+squit

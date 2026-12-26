@@ -259,6 +259,25 @@ Sound Varied(const Take& take, float gain, float speed) {
     });
 }
 
+Sound Hurried(const Take& take, float gain, float rate) {
+    if (!take.pcm || take.pcm->empty() || rate < 1.02f) return Varied(take, gain, 1.0f);
+    const size_t channels = take.channels, total = take.pcm->size() / channels;
+    const size_t hop = kRate / 50, window = hop * 2;
+    const size_t frames = static_cast<size_t>(static_cast<float>(total) / rate);
+    std::vector<float> out((frames + window) * channels, 0.0f);
+    for (size_t at = 0; at < frames; at += hop) {
+        const size_t from = static_cast<size_t>(static_cast<float>(at) * rate);
+        for (size_t i = 0; i < window && from + i < total; ++i) {
+            const float w = at == 0 && i < hop ? 1.0f : 0.5f - 0.5f * std::cos(2.0f * kPi * static_cast<float>(i) / static_cast<float>(window));
+            for (size_t ch = 0; ch < channels; ++ch) out[(at + i) * channels + ch] += gain * w * (*take.pcm)[(from + i) * channels + ch];
+        }
+    }
+    Take squeezed;
+    squeezed.channels = take.channels;
+    squeezed.pcm = std::make_shared<const std::vector<float>>(std::move(out));
+    return Varied(squeezed, 1.0f, 1.0f);
+}
+
 Sound Gunshot(float thump_hz, float thump_decay, float blast_decay, float blast_hz, float tail, float peak, unsigned seed) {
     std::vector<float> s = Samples(blast_decay * 6.0f + tail * 4.0f);
     Noise noise{seed};

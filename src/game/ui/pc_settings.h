@@ -8,6 +8,8 @@
 
 #include "game/ui/crosshair.h"
 
+#include <glm/glm.hpp>
+
 namespace pt::game {
 
 struct PcSettingRow {
@@ -30,6 +32,8 @@ struct PcSettingRow {
     std::string_view ValueWarning(int v) const {
         return v >= 0 && v < static_cast<int>(value_warnings.size()) ? std::string_view(value_warnings[v]) : std::string_view();
     }
+    bool focusable = true;
+    void LockForScene() { enabled = focusable = false; }
 };
 
 struct PcSettingSection {
@@ -113,6 +117,10 @@ struct NightHubItem {
     std::string note;
     std::string detail_sub;
     std::vector<NightHubStat> stats;
+    glm::vec3 lamp_colour{1.0f, 0.62f, 0.30f};
+    int lamps = 10;
+    float fog = 0.5f;
+    int figures = 0;
 };
 
 struct NightHubSection {

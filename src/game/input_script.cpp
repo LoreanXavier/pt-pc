@@ -362,6 +362,17 @@ void InputScript::Apply(uint64_t frame, Game& game, InputState& input) {
             waypoints_.push_back({glm::vec3(0.0f), false, false, "freeze", static_cast<int>(arg(0))});
         } else if (c.op == "sfreecam") {
             waypoints_.push_back({glm::vec3(0.0f), false, false, "freecam", static_cast<int>(c.args.empty() ? 1.0f : arg(0))});
+        } else if (c.op == "sconcept_state") {
+            Waypoint item{glm::vec3(0.0f), false, false, "concept_state", 0, c.text};
+            item.extra.x = c.args.empty() ? 0.0f : arg(0);
+            waypoints_.push_back(item);
+        } else if (c.op == "sconcept_cam") {
+            Waypoint item{glm::vec3(arg(0), arg(1), arg(2)), false, false, "concept_cam", 0, c.text};
+            item.extra = glm::vec4(arg(3), arg(4), arg(5), c.args.size() > 6 ? arg(6) : 50.0f);
+            item.up.x = c.args.size() > 7 ? arg(7) : 0.0f;
+            waypoints_.push_back(item);
+        } else if (c.op == "sconcept_finish") {
+            waypoints_.push_back({glm::vec3(0.0f), false, false, "concept_finish", 0});
         } else if (c.op == "sneural") {
             waypoints_.push_back({glm::vec3(0.0f), false, false, "neural", static_cast<int>(c.args.empty() ? 1.0f : arg(0))});
         } else if (c.op == "sorbit") {
@@ -615,6 +626,45 @@ void InputScript::Apply(uint64_t frame, Game& game, InputState& input) {
             LogInfo("input script: game clock {}", item.frames != 0 ? "frozen" : "running");
         } else if (item.op == "freecam") {
             game.RequestFreeCamera(item.frames != 0);
+        } else if (item.op == "concept_state") {
+            if (!game.ConceptActive()) {
+                item.extra.y += 1.0f;
+                if (item.extra.y < 1200.0f) break;
+                LogWarn("input script: sconcept_state timed out waiting for ConceptLoop");
+            } else {
+                game.Concept()->ForceState(item.text, item.extra.x);
+                LogInfo("input script: sconcept_state {} {:.3f}", item.text, item.extra.x);
+            }
+        } else if (item.op == "concept_cam") {
+            if (!game.ConceptActive()) {
+                item.extra.y += 1.0f;
+                if (item.extra.y < 1200.0f) break;
+                LogWarn("input script: sconcept_cam timed out waiting for ConceptLoop");
+            } else if (item.text == "off") {
+                game.Concept()->ClearCameraOverride();
+                LogInfo("input script: sconcept_cam off");
+            } else {
+                Camera cam;
+                cam.position = item.point;
+                const glm::vec3 target(item.extra.x, item.extra.y, item.extra.z);
+                const glm::vec3 d = glm::length(target - cam.position) > 1e-4f
+                                        ? glm::normalize(target - cam.position)
+                                        : glm::vec3(0.0f, 0.0f, 1.0f);
+                cam.yaw = std::atan2(-d.x, -d.z);
+                cam.pitch = std::asin(std::clamp(d.y, -1.0f, 1.0f));
+                cam.roll = glm::radians(item.up.x);
+                cam.fov_y = glm::radians(std::clamp(item.extra.w, 15.0f, 110.0f));
+                cam.near_plane = 0.05f;
+                cam.far_plane = 100.0f;
+                game.Concept()->SetCameraOverride(cam);
+                LogInfo("input script: sconcept_cam ({:.2f} {:.2f} {:.2f}) -> ({:.2f} {:.2f} {:.2f}) fov {:.1f}",
+                        cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, item.extra.w);
+            }
+        } else if (item.op == "concept_finish") {
+            if (game.ConceptActive()) {
+                game.Concept()->RequestFinish();
+                LogInfo("input script: sconcept_finish requested");
+            }
         } else if (item.op == "neural") {
             game.RequestNeuralRendering(std::clamp(item.frames, 0, 3));
         } else if (item.op == "orbit") {

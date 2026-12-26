@@ -117,6 +117,7 @@ struct ScreenSettings {
     float focal_length = 35.0f;
     float aperture = 100.0f;
     uint32_t dof_flags = 0;
+    float dof_near_limit = 0.0f;
     bool motion_blur = true;
     bool smooth_camera_motion_blur = false;
     bool fixed_shutter = false;
@@ -129,6 +130,40 @@ struct ScreenSettings {
     bool reflect_edge = false;
     bool colour_banding_canceller = false;
     bool subsurface_scatter = false;
+    bool concept_mode = false;
+    float concept_gi_boost = 1.0f;
+    float concept_ca_px = 0.0f;
+    float concept_vignette = 0.0f;
+    float concept_softness = 0.0f;
+    float concept_smear_px = 0.0f;
+    float concept_smear_angle_deg = 0.0f;
+    bool concept_grade_active = false;
+    float concept_saturation = 1.0f;
+    float concept_contrast = 1.0f;
+    float concept_highlight_roll = 0.0f;
+    float concept_mid_gamma = 1.0f;
+    glm::vec3 concept_shadow_tint{1.0f};
+    glm::vec3 concept_highlight_tint{1.0f};
+    glm::vec3 concept_lift{0.0f};
+    float concept_burnt = 0.0f;
+    float concept_haze_scatter = 0.0f;
+    float concept_haze_anisotropy = 0.48f;
+    float concept_haze_height_falloff = 0.45f;
+    float concept_haze_max_dist = 14.0f;
+    float concept_haze_base_y = 0.0f;
+    glm::vec3 concept_haze_tint{1.0f};
+    float concept_vol_density = 0.0f;
+    glm::vec3 concept_vol_center{0.0f};
+    glm::vec3 concept_vol_extents{1.0f};
+    float concept_vol_height_falloff = 1.0f;
+    float concept_vol_floor_y = 0.0f;
+    glm::vec3 concept_vol_albedo{0.75f, 0.78f, 0.82f};
+    float concept_vol_ambient = 0.15f;
+    float concept_vol_light_gain = 1.2f;
+    float concept_vol_noise_scale = 0.9f;
+    float concept_vol_phase = 0.0f;
+    std::vector<glm::vec4> concept_puffs;
+    float concept_puff_phase = 0.0f;
 };
 
 struct TppAtmosphereSettings {

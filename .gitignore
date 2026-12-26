@@ -11,6 +11,7 @@ Build/
 *.pkg
 *.bin
 !/third_party/texture_models/realesr-general-x4v3-x2.bin
+!/assets/concept/props/swarm/*.bin
 *.elf
 *.self
 *.oelf

@@ -18,6 +18,7 @@
 #include "engine/core/log.h"
 #include "engine/fs/vfs.h"
 #include "engine/platform/os.h"
+#include "engine/render/material_tones.h"
 
 namespace pt {
 namespace {
@@ -482,6 +483,7 @@ bool SceneRenderer::CreatePipelines() {
     post.fragment = "banding.frag";
     banding_ = gpu_->CreateGraphicsPipeline(post);
     post.fragment = "screen_fx.frag";
+    concept_soft_ = gpu_->CreateGraphicsPipeline(post);
     post.colors = {renderer_->SceneColorFormat()};
     screen_fx_ = gpu_->CreateGraphicsPipeline(post);
     post.fragment = "vhs.frag";
@@ -525,7 +527,7 @@ bool SceneRenderer::CreatePipelines() {
     const gpu::PipelineHandle all[] = {gbuffer_, decal_, shadow_pipeline_, probe_, probe_resolve_, light_, compose_, forward_, forward_emissive_, forward_glow_, luminance_, bright_,
                               reflect_colour_, kawase_, bloom_add_, kawase_sum_, gaussian_, tonemap_, fxaa_, dof_ratio_, dof_down_, dof_blur_, dof_blend_,
                               dof_layers_, dof_gather_, dof_merge_, mb_velocity_,
-                              mb_tile_pipeline_, mb_bake_pipeline_, mb_mcguire_, mb_composite_, mb_decode_, velocity_pipeline_, fsblur_, banding_, screen_fx_, vhs_filter_,
+                              mb_tile_pipeline_, mb_bake_pipeline_, mb_mcguire_, mb_composite_, mb_decode_, velocity_pipeline_, fsblur_, banding_, concept_soft_, screen_fx_, vhs_filter_,
                               debug_, occlusion_, occlusion_blur_, reflect_make_, reflect_blend_, vfx_composite_, vfx_depth_down_, mirror_temporal_pipeline_,
                               reflect_layer_pipeline_, reflect_temporal_pipeline_, subliminal_string_, backdrop_, date_resolve_, date_resolve_out_};
     for (gpu::PipelineHandle p : all) {
@@ -563,7 +565,7 @@ void SceneRenderer::DestroyPipelines() {
                          &reflect_colour_, &kawase_, &bloom_add_, &kawase_sum_, &gaussian_, &tonemap_, &fxaa_, &dof_ratio_, &dof_down_, &dof_blur_, &dof_blend_,
                          &dof_layers_, &dof_gather_, &dof_merge_,
                          &mb_velocity_, &mb_tile_pipeline_, &mb_bake_pipeline_, &mb_mcguire_, &mb_composite_, &mb_decode_, &velocity_pipeline_, &fsblur_,
-                         &banding_, &screen_fx_, &vhs_filter_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_,
+                         &banding_, &concept_soft_, &screen_fx_, &vhs_filter_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_,
                          &mirror_temporal_pipeline_, &reflect_layer_pipeline_, &reflect_temporal_pipeline_, &subliminal_string_, &backdrop_,
                          &date_resolve_, &date_resolve_out_};
     for (gpu::PipelineHandle* p : all) {
@@ -683,6 +685,14 @@ void SceneRenderer::Shutdown() {
         if (slot.neural_queries) gpu_->DestroyQueryPool(slot.neural_queries);
         if (slot.light_queries) gpu_->DestroyQueryPool(slot.light_queries);
     }
+    for (auto& [mesh_ptr, ring] : dynamic_vb_rings_) {
+        gpu_->DestroyBuffer(ring.original_vb);
+        for (auto& slot : ring.slots) {
+            gpu_->DestroyBuffer(slot.staging);
+            gpu_->DestroyBuffer(slot.vb);
+        }
+    }
+    dynamic_vb_rings_.clear();
     gpu_->DestroyPipelineLayout(layout_);
     gpu_->DestroyBindingPool(pool_);
     gpu_->DestroyBindingLayout(frame_layout_);
@@ -1143,6 +1153,18 @@ bool SceneRenderer::LoadResources(Vfs& vfs) {
             LogWarn("scene renderer: resource {} unexpected format", path);
             return false;
         }
+        if (&target == &material_tex_ && ftex.width == 256 && ftex.height >= 2 && ftex.mips[0].size() >= 256 * 2 * 4) {
+            uint8_t* table = ftex.mips[0].data();
+            uint8_t* gloss = table + 256 * 4;
+            for (size_t i = 0; i < kMaterialTones.size(); ++i) {
+                const size_t at = (kFirstToneRecord + i) * 4;
+                std::copy_n(table + kToneBaseRecord * 4, 4, table + at);
+                std::copy_n(gloss + kToneBaseRecord * 4, 4, gloss + at);
+                for (int c = 0; c < 3; ++c) {
+                    table[at + c] = static_cast<uint8_t>(std::lround(255.0f * kMaterialTones[i][2 - c]));
+                }
+            }
+        }
         const bool ok = UploadImage(target, format, {ftex.width, ftex.height, 1}, ftex.mips[0].data(), ftex.mips[0].size());
         LogInfo("scene renderer: resource {} {}x{} format {} flags {:#x}", path, ftex.width, ftex.height, static_cast<int>(format), ftex.flags);
         return ok;
@@ -1344,13 +1366,84 @@ std::unique_ptr<GpuMesh> SceneRenderer::Upload(const MeshData& data, bool prefet
     return mesh;
 }
 
+bool SceneRenderer::UpdateMeshVertices(GpuMesh& mesh, const Vertex* vertices, size_t count) {
+    const uint64_t bytes = count * sizeof(Vertex);
+    if (!gpu_ || !vertices || bytes == 0 || bytes > mesh.vertices.size) {
+        return false;
+    }
+    auto it = dynamic_vb_rings_.find(&mesh);
+    if (it == dynamic_vb_rings_.end()) {
+        const vk::AllocTag tag("meshes");
+        const gpu::BufferUsageFlags rt_usage =
+            gpu_->Info().ray_query
+                ? gpu::BufferUsage::ShaderDeviceAddress | gpu::BufferUsage::AccelerationStructureBuildInput
+                : gpu::BufferUsageFlags{};
+        DynamicVertexRing ring;
+        ring.original_vb = mesh.vertices;
+        bool ok = true;
+        for (auto& slot : ring.slots) {
+            if (!MakeBuffer(slot.staging, mesh.vertices.size, gpu::BufferUsage::TransferSrc, true) || !slot.staging.mapped ||
+                !MakeBuffer(slot.vb, mesh.vertices.size,
+                            gpu::BufferUsage::VertexBuffer | gpu::BufferUsage::TransferDst | rt_usage, false)) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) {
+            for (auto& slot : ring.slots) {
+                gpu_->DestroyBuffer(slot.staging);
+                gpu_->DestroyBuffer(slot.vb);
+            }
+            return false;
+        }
+        it = dynamic_vb_rings_.emplace(&mesh, std::move(ring)).first;
+    }
+    DynamicVertexRing& ring = it->second;
+    if (ring.has_written && ring.slots[ring.cursor].last_frame != frame_counter_) {
+        ring.cursor = (ring.cursor + 1u) % DynamicVertexRing::kSlots;
+    }
+    DynamicVertexRing::Slot& slot = ring.slots[ring.cursor];
+    std::memcpy(slot.staging.mapped, vertices, static_cast<size_t>(bytes));
+    gpu_->FlushMapped(slot.staging, 0, bytes);
+    slot.pending_bytes = bytes;
+    slot.last_frame = frame_counter_;
+    ring.has_written = true;
+    mesh.vertices = slot.vb;
+    return true;
+}
+
 void SceneRenderer::Destroy(GpuMesh& mesh) {
+    GpuMesh* ptr = &mesh;
+    DestroyBatch(std::span<GpuMesh* const>(&ptr, 1));
+}
+
+void SceneRenderer::DestroyBatch(std::span<GpuMesh* const> meshes) {
+    if (meshes.empty()) return;
     gpu_->WaitIdle();
     if (rt_) {
-        rt_->Forget(mesh);
+        std::vector<const GpuMesh*> rt_ptrs;
+        rt_ptrs.reserve(meshes.size());
+        for (GpuMesh* m : meshes) {
+            if (m) rt_ptrs.push_back(m);
+        }
+        rt_->ForgetBatch(rt_ptrs, /*already_idle=*/true);
     }
-    gpu_->DestroyBuffer(mesh.vertices);
-    gpu_->DestroyBuffer(mesh.indices);
+    for (GpuMesh* m : meshes) {
+        if (!m) continue;
+        GpuMesh& mesh = *m;
+        if (auto it = dynamic_vb_rings_.find(&mesh); it != dynamic_vb_rings_.end()) {
+            gpu_->DestroyBuffer(it->second.original_vb);
+            for (auto& slot : it->second.slots) {
+                gpu_->DestroyBuffer(slot.staging);
+                gpu_->DestroyBuffer(slot.vb);
+            }
+            dynamic_vb_rings_.erase(it);
+            mesh.vertices = {};
+        } else {
+            gpu_->DestroyBuffer(mesh.vertices);
+        }
+        gpu_->DestroyBuffer(mesh.indices);
+    }
 }
 
 vk::Context& SceneRenderer::Context() {

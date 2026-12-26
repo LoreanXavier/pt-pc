@@ -42,6 +42,7 @@ struct TickBlend {
     glm::vec3 handy_lens{0.0f};
     bool handy_lens_valid = false;
     std::vector<DemoLight> demo_lights;
+    SceneLighting concept_scene;
 };
 
 class RenderSceneBuilder {

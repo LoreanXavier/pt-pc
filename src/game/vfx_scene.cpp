@@ -20,6 +20,7 @@
 #include "engine/data/fox2.h"
 #include "engine/core/memory_status.h"
 #include "engine/render/vfx_pass.h"
+#include "game/concept_loop.h"
 #include "game/demo_system.h"
 #include "game/game.h"
 #include "game/game_objects.h"
@@ -649,6 +650,55 @@ void VfxScene::SyncTest(Game& game) {
     }
 }
 
+void VfxScene::SyncConcept(Game& game) {
+    static constexpr const char* kDust = "/Assets/sh/effect/vfx_data/dust/fx_sh_dstptlviw01_s0.vfx";
+    static constexpr vfx::InstanceKey kKey{0xC0CE, 1};
+    const bool want = game.ConceptActive() && game.Concept()->AirDust();
+    if (!want) {
+        system_.SetDustAnchor(std::nullopt);
+        if (concept_dust_) {
+            system_.Remove(kKey);
+            concept_dust_ = false;
+        }
+        return;
+    }
+    {
+        struct Box {
+            glm::vec3 at{-0.08f, 1.55f, 2.55f};
+            glm::vec3 half{0.83f, 1.02f, 1.10f};
+            glm::vec2 fade{0.95f, 2.35f};
+        };
+        static const Box box = [] {
+            Box b;
+            if (const char* v = std::getenv("PT_CONCEPT_DUST_AT")) {
+                std::sscanf(v, "%f %f %f %f %f %f %f %f", &b.at.x, &b.at.y, &b.at.z, &b.half.x, &b.half.y, &b.half.z, &b.fade.x, &b.fade.y);
+            }
+            return b;
+        }();
+        system_.SetDustAnchor(box.at, box.half, box.fade);
+    }
+    static bool failed = false;
+    if (failed || (concept_dust_ && system_.IsPlaying(kKey))) {
+        return;
+    }
+    Vfs& vfs = game.GetVfs();
+    for (const char* package : {"/Assets/sh/level/promotion/pt_2014/start/pt14_start.fpkd", "/Assets/sh/level/promotion/pt_2014/start/pt14_start.fpk",
+                                "/Assets/sh/level/promotion/pt_2014/hallway/pt14_hallway.fpkd", "/Assets/sh/level/promotion/pt_2014/hallway/pt14_hallway.fpk"}) {
+        if (vfs.ReadFile(kDust)) {
+            break;
+        }
+        vfs.LoadPackage(package);
+    }
+    system_.Remove(kKey);
+    const bool spawned = system_.Spawn(kKey, kDust, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.05f, 2.4f)), 0x1A0Du);
+    LogInfo("concept: air dust {}", spawned ? "on" : "could not load");
+    concept_dust_ = spawned;
+    failed = !spawned;
+    if (spawned) {
+        preload_.push_back(kDust);
+    }
+}
+
 void VfxScene::Update(Game& game, float dt) {
     const auto started = std::chrono::steady_clock::now();
     UpdateSystems(game, dt);
@@ -697,6 +747,7 @@ void VfxScene::UpdateSystems(Game& game, float dt) {
     SyncDemos(game);
     SyncGimmicks(game);
     SyncTest(game);
+    SyncConcept(game);
     if (game.Paused()) {
         return;
     }
@@ -801,7 +852,15 @@ void VfxScene::PrepareList(Game& game, const Camera& camera, float aspect, Scene
         }
     });
     const auto build_started = std::chrono::steady_clock::now();
-    system_.SetGlowingDust(game.SurvivalActive());
+    system_.SetGlowingDust(game.SurvivalActive() || concept_dust_);
+    {
+        static const glm::vec3 gain = [] {
+            glm::vec3 g(0.80f, 6.0f, 40.0f);
+            if (const char* v = std::getenv("PT_CONCEPT_DUST")) std::sscanf(v, "%f %f %f", &g.x, &g.y, &g.z);
+            return g;
+        }();
+        system_.SetDustGain(concept_dust_ ? gain.x : 1.0f, concept_dust_ ? gain.y : 1.0f, concept_dust_ ? gain.z : 1.0f);
+    }
     static const float smoke_light = [] { const char* g = std::getenv("PT_SURVIVAL_SMOKE"); return g ? static_cast<float>(std::atof(g)) : 0.6f; }();
     system_.SetSmokeLight(game.SurvivalActive() ? smoke_light : 1.0f);
     system_.Build(view, textures, cubes, probe, list, lights, blend);
@@ -834,6 +893,13 @@ void VfxScene::PrepareList(Game& game, const Camera& camera, float aspect, Scene
                          i, q.corner[0].x, q.corner[0].y, q.corner[0].z, q.corner[3].x, q.corner[3].y, q.corner[3].z, q.color.r, q.color.g,
                          q.color.b, q.color.a, q.info.x, q.info.y, q.corner[1].x, q.corner[1].y, q.corner[1].z, q.corner[2].x, q.corner[2].y,
                          q.corner[2].z, q.uv.x, q.uv.y, q.uv.z, q.uv.w, q.params.x, q.params.y, q.params.z, q.params.w);
+                if ((q.info.y & vfx::kQuadLit) != 0u) {
+                    LogDebug("vfx: quad {} lit: factors ({:.4f} {:.4f} {:.4f} {:.4f}) lights ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) ({:.3f} {:.3f} {:.3f}) at ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
+                             i, q.light_factors.x, q.light_factors.y, q.light_factors.z, q.light_factors.w, q.light_color[0].x, q.light_color[0].y,
+                             q.light_color[0].z, q.light_color[1].x, q.light_color[1].y, q.light_color[1].z, q.light_color[2].x, q.light_color[2].y,
+                             q.light_color[2].z, q.light_position[0].x, q.light_position[0].y, q.light_position[0].z, q.light_position[1].x,
+                             q.light_position[1].y, q.light_position[1].z, q.light_position[2].x, q.light_position[2].y, q.light_position[2].z);
+                }
             }
         }
     }

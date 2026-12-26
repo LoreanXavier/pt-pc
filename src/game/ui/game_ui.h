@@ -23,6 +23,7 @@
 #include "game/ui/subliminal.h"
 #include "game/ui/subtitle_player.h"
 #include "game/ui/ui_assets.h"
+#include "game/concept_loop.h"
 #include "game/survival/survival.h"
 
 namespace pt {
@@ -91,7 +92,10 @@ public:
     }
     void QueueMenuInput(const MenuInput& input);
     void ShowCaptionKey(uint32_t key, float offset_seconds) { subtitles_.PlayKey(key, offset_seconds); }
-    void SetLetterbox(float aspect) { letterbox_ = aspect; }
+    void SetLetterbox(float aspect, bool fixed_frame = false) {
+        letterbox_ = aspect;
+        fixed_frame_ = fixed_frame;
+    }
     void SetAccessibility(int subtitle_size, int subtitle_bg, bool reduced_flashing) {
         subtitle_size_ = subtitle_size;
         subtitle_bg_ = subtitle_bg;
@@ -145,6 +149,7 @@ private:
     bool PointerUnits(const InputState& input, glm::vec2* units) const;
     void DrawTheaterHint(ui::UiBatch& batch, const UiCanvas& canvas);
     void DrawPortCredits(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 full);
+    void DrawConceptOverlay(ui::UiBatch& batch, const UiCanvas& canvas);
     void DrawEndingSkip(ui::UiBatch& batch, const UiCanvas& canvas);
     void UpdateSpeedrun(const Game& game);
     void DrawSpeedrun(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 full);
@@ -173,6 +178,7 @@ private:
     uint32_t save_io_seen_ = 0;
     float save_icon_wait_ = 0.0f;
     bool save_icon_loading_ = false;
+    bool concept_active_ = false;
     bool ready_ = false;
     std::mt19937 rng_;
     bool rng_seeded_ = false;
@@ -227,6 +233,7 @@ private:
     int fps_presented_ = 0;
     bool update_question_ = false;
     float letterbox_ = 0.0f;
+    bool fixed_frame_ = false;
     int subtitle_size_ = 0;
     int subtitle_bg_ = 0;
     bool reduced_flashing_ = false;
@@ -252,6 +259,8 @@ private:
     float port_credits_time_ = -1.0f;
     float ending_skip_alpha_ = 0.0f;
     float ending_skip_progress_ = 0.0f;
+    ConceptLoop::TitleOverlay concept_overlay_;
+    uint32_t concept_title_atlas_ = 0;
     struct SpeedrunView {
         bool shown = false;
         float alpha = 1.0f;
@@ -281,6 +290,7 @@ private:
     static constexpr glm::ivec2 kAccuseStrip{2048, 320};
     static constexpr glm::ivec2 kBoonStrip{1024, 128};
     void DrawAccusation(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 full);
+    bool notice_hidden_ = false;
     uint32_t notice_texture_ = 0;
     std::unordered_map<std::string, uint32_t> notice_textures_;
     std::string notice_chars_;

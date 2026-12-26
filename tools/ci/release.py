@@ -56,7 +56,6 @@ p.add_argument("--linux-setup", help="also make the Linux setup, as this file na
 p.add_argument("--linux-sysroot", type=pathlib.Path, default=pathlib.Path(os.environ.get("PT_LINUX_SYSROOT") or REPO.parent / "pt-linux-env" / "sysroot"),
                help="the Debian sysroot of tools/linux/make_sysroot.py (default: PT_LINUX_SYSROOT or pt-linux-env/sysroot beside the checkout)")
 p.add_argument("--linux-only", action="store_true", help="only the Linux setup (--linux-setup), from the Windows package a previous run left under --name")
-p.add_argument("--game", type=pathlib.Path, default=REPO / "game" / "CUSA01127", help="game files, for the loop browser previews")
 p.add_argument("--signing-keys", type=pathlib.Path, default=None,
                help="the folder with the release signing key (default: PT_RELEASE_KEYS or %%USERPROFILE%%\\pt-release-keys)")
 a = p.parse_args()
@@ -115,22 +114,6 @@ def build_linux(target):
     deps = pathlib.Path(os.environ.get("PT_DEPS") or BUILD / "_deps").as_posix()
     env = dict(os.environ, PT_LINUX_SYSROOT=a.linux_sysroot.as_posix(), PT_DEPS=deps)
     return [sys.executable, str(SLOT), "build", "--", *argv] if SLOT and SLOT.exists() else argv, env
-
-
-def rezip(root: pathlib.Path) -> pathlib.Path:
-    """the portable folder zipped again (as tools/package.py does) after the previews were added"""
-    import zipfile
-    sys.path.insert(0, str(REPO / "tools"))
-    from package import FILE_LIST, file_list, zip_add
-    # the package's own file list again, with the files added since (tools/package.py)
-    (root / FILE_LIST).write_bytes(file_list({x.relative_to(root).as_posix(): x for x in root.rglob("*") if x.is_file()}))
-    archive = root.with_suffix(".zip")
-    archive.unlink(missing_ok=True)
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(root.rglob("*")):
-            if path.is_file():
-                zip_add(z, path, pathlib.Path(root.name) / path.relative_to(root))
-    return archive
 
 
 def add_extractor(portable: pathlib.Path, extractor: pathlib.Path, source_zip: pathlib.Path, licence: pathlib.Path) -> None:
@@ -224,7 +207,7 @@ if not a.linux_only:
         report["error"] = "the build did not take --version"
         finish(1)
     # 2. the portable folder and zip: the release game as game/
-    run("package pt_release", [sys.executable, "tools/package.py", "--exe", BUILD / "pt_release.exe", "--game", a.game,
+    run("package pt_release", [sys.executable, "tools/package.py", "--exe", BUILD / "pt_release.exe",
                                 "--out", dest / "game"])
     runtime = newest_zip(package_dir)
     # 3. the native installer around that runtime
@@ -267,8 +250,8 @@ else:
     source = liborbis_source()
     report["installer"] = str(dest / SETUP_NAME)
     report["files"] = [report["installer"], str(dest / "P.T.PC.Port-portable-windows.zip")]
-# 4. the Linux setup (docs/installer.md, Linux): the cross build of the game and the setup, the portable zip (the previews the
-# Windows package shot, since the Linux game cannot run here), the helper for linux-x64, the payload and the stamped setup
+# 4. the Linux setup (docs/installer.md, Linux): the cross build of the game and the setup, the portable zip, the helper for
+# linux-x64, the payload and the stamped setup
 if a.linux_setup:
     os.utime(REPO / "CMakeLists.txt")  # the version is read at configure time
     # pt first: its post build steps and the all target bring the fonts, the shaders and the voice runtime the package ships
@@ -282,14 +265,9 @@ if a.linux_setup:
     linux = dest / "linux"
     if linux.exists():
         shutil.rmtree(linux)
-    run("package linux", [sys.executable, "tools/package.py", "--build", LINUX_BUILD, "--exe", LINUX_BUILD / game_target, "--game",
-                          linux / "no-game-files", "--out", linux / "runtime"])
-    folder = next(x for x in (linux / "runtime").glob("pt-port-*") if x.is_dir())
-    previews = [x for x in package_dir.glob("pt-port-*/loop-previews") if x.is_dir()]
-    if previews:
-        shutil.copytree(previews[0], folder / "loop-previews")
-    report["linux_previews"] = "copied from the Windows package" if previews else "none (the game shoots them at first use)"
-    runtime = rezip(folder)
+    run("package linux", [sys.executable, "tools/package.py", "--build", LINUX_BUILD, "--exe", LINUX_BUILD / game_target,
+                          "--out", linux / "runtime"])
+    runtime = next((linux / "runtime").glob("pt-port-*.zip"))
     # the Linux portable zip as a release file, as the Windows one
     linux_portable = dest / "P.T.PC.Port-portable-linux.zip"
     shutil.copy2(runtime, linux_portable)

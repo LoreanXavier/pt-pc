@@ -1,0 +1,15 @@
+# The same preferences are ordinary editable settings outside the school.
+sstep 15
+swait 30
+sui menu pc
+swait 75
+sexpect pcenabled pc_house_sprint 1
+sexpect pcvaluekey pc_house_sprint pc_on
+sexpect pcenabled pc_photo_letterbox 1
+sexpect pcvaluekey pc_photo_letterbox 1.85:1
+sui pcset pc_house_sprint 0
+sui pcset pc_photo_letterbox 0
+swait 15
+sexpect pcvaluekey pc_house_sprint pc_off
+sexpect pcvaluekey pc_photo_letterbox pc_off
+squit

@@ -713,7 +713,7 @@ void SurvivalNight::PlaySound(const std::shared_ptr<const audio::Media>& media, 
         }
     }
     std::shared_ptr<const audio::Media> sound = media;
-    if (sound && !playing && voice_duck_db_ < -0.1f) {
+    if (sound && playing != &voice_playing_ && voice_duck_db_ < -0.1f) {
         sound = survival_sounds::Varied(survival_sounds::Hold(media, false), std::pow(10.0f, voice_duck_db_ / 20.0f), 1.0f);
     }
     const uint32_t id = sound && game_.Audio() ? game_.Audio()->PlayMedia(sound, at) : 0;
@@ -793,7 +793,8 @@ void SurvivalNight::ResetRun() {
     slot_used_ = {};
     wave_ = 0;
     events_ = 0;
-    night_seed_ = start_ == SurvivalStart::Daily  ? static_cast<uint32_t>(SurvivalToday()) * 2654435761u
+    daily_date_ = SurvivalToday();
+    night_seed_ = start_ == SurvivalStart::Daily  ? static_cast<uint32_t>(daily_date_) * 2654435761u
                   : game_.Config().seed != 0u    ? (game_.Config().seed * 2654435761u) | 1u
                                                  : ReadTsc() | 1u;
     hud_daily_pending_ = start_ == SurvivalStart::Daily;
@@ -830,8 +831,10 @@ void SurvivalNight::ResetRun() {
                                static_cast<int>(std::lround(static_cast<float>(Spec(SurvivalWeapon::Handgun).start_reserve) * start_rounds_scale)));
     weapon_ = SurvivalWeapon::Handgun;
     gun_ = GunAnim{};
-    shot_timer_ = reload_timer_ = burst_timer_ = 0.0f;
-    view_kick_ = view_kick_speed_ = gun_kick_ = gun_kick_speed_ = glm::vec2(0.0f);
+    DropReload();
+    shot_timer_ = burst_timer_ = 0.0f;
+    view_kick_ = view_kick_speed_ = gun_kick_ = gun_kick_speed_ = gun_twist_ = gun_twist_speed_ = glm::vec2(0.0f);
+    barrel_smoke_ = 0.0f;
     bloom_ = 0.0f;
     swap_ = 1.0f;
     dead_fall_ = dead_fall_speed_ = 0.0f;
@@ -865,15 +868,15 @@ void SurvivalNight::ResetRun() {
     accuse_wait_ = 25.0f;
     accuse_last_ = -1;
     hud_.daily = hud_daily_pending_;
-    credits_paid_ = false;
+    credits_paid_ = 0;
+    credits_earned_ = 0;
+    waves_cleared_ = 0;
     daily_goal_fresh_ = false;
     missions_done_ = 0;
     bosses_down_ = 0;
-    last_payout_total_ = 0;
-    last_payout_daily_ = 0;
     boons_ = SurvivalBoons{};
     if (start_ == SurvivalStart::Daily) {
-        const DailyMutatorDef& mut = DailyMutatorForDate(SurvivalToday());
+        const DailyMutatorDef& mut = DailyMutatorForDate(daily_date_);
         daily_mutator_ = mut.id;
         hud_.daily_mutator = mut.id;
         max_health_ = std::max(30.0f, max_health_ * mut.player_hp_mult);
@@ -1524,6 +1527,34 @@ void SurvivalNight::PoseLisa(Enemy& e, std::string_view motion, float rate, floa
     }
 }
 
+void SurvivalNight::StoopMother(Enemy& e, float distance) {
+    if (!lisa_skeleton_) return;
+    const anim::Skeleton& sk = *lisa_skeleton_;
+    std::vector<glm::mat4>& skin = skins_[e.slot];
+    if (skin.size() < sk.Size()) return;
+    const auto turn = [&](const char* name, const glm::quat& by) {
+        const int root = sk.FindName(name);
+        if (root < 0) return;
+        const glm::vec3 joint(skin[static_cast<size_t>(root)] * glm::vec4(sk.bind_world[static_cast<size_t>(root)], 1.0f));
+        const glm::mat4 m = glm::translate(glm::mat4(1.0f), joint) * glm::mat4_cast(by) * glm::translate(glm::mat4(1.0f), -joint);
+        for (size_t b = 0; b < sk.Size(); ++b) {
+            int up = static_cast<int>(b);
+            while (up >= 0 && up != root) up = sk.parents[static_cast<size_t>(up)];
+            if (up == root) skin[b] = m * skin[b];
+        }
+    };
+    const glm::vec3 across(1.0f, 0.0f, 0.0f), along(0.0f, 0.0f, 1.0f), over(0.0f, 1.0f, 0.0f);
+    const float own = std::sin(static_cast<float>(e.id) * 1.7f);
+    const float lurch = std::sin(time_ * 3.1f + static_cast<float>(e.id)), side = own < 0.0f ? -1.0f : 1.0f;
+    const float reach = e.state == Enemy::State::Striking ? 1.0f : e.state == Enemy::State::Stunned ? 0.1f : 0.55f + 0.45f * (1.0f - Smooth((distance - 2.0f) / 6.0f));
+    turn("SKL_001_SPINE", glm::angleAxis(0.42f + 0.05f * lurch, across) * glm::angleAxis(0.10f * side + 0.05f * lurch, along));
+    turn("SKL_002_CHEST", glm::angleAxis(0.24f, across));
+    turn("SKL_003_NECK", glm::angleAxis(-0.32f, across) * glm::angleAxis(0.38f * side + 0.3f * e.twitch.x, along));
+    turn("SKL_004_HEAD", glm::angleAxis(0.42f * side + 0.4f * e.twitch.y, along) * glm::angleAxis(0.25f * e.twitch.x, over));
+    turn("SKL_011_LUARM", glm::angleAxis(-(1.15f + 0.16f * lurch) * reach, across) * glm::angleAxis(0.16f * reach, along));
+    turn("SKL_021_RUARM", glm::angleAxis(-(0.95f - 0.16f * lurch) * reach, across) * glm::angleAxis(-0.16f * reach, along));
+}
+
 void SurvivalNight::PoseEnemy(Enemy& e, float dt) {
     const KindSpec& spec = Kind(e.kind);
     const glm::vec3 feet = game_.GetPlayer().Feet();
@@ -1592,6 +1623,7 @@ void SurvivalNight::PoseEnemy(Enemy& e, float dt) {
         case Enemy::State::Stunned: PoseLisa(e, kStop, 0.3f, dt); break;
         case Enemy::State::Dying: PoseLisa(e, kStop, 0.5f, dt * (e.fall > 1.4f ? 0.0f : 1.0f)); break;
         }
+        if (e.kind == SurvivalEnemyKind::Mother) StoopMother(e, glm::distance(glm::vec2(e.position.x, e.position.z), glm::vec2(feet.x, feet.z)));
         if (lisa_skeleton_) {
             const int h = lisa_skeleton_->FindName("SKL_004_HEAD");
             if (h >= 0 && static_cast<size_t>(h) < skins_[e.slot].size()) {
@@ -2455,9 +2487,9 @@ void SurvivalNight::Kill(Enemy& e, const glm::vec3& dir) {
         }
         const float scavenger = 1.0f + 0.25f * static_cast<float>(boons_[SurvivalBoon::Scavenger]);
         const float supplied = supply_on_ ? 0.75f : 1.0f;
-        const float ammo = (e.kind == SurvivalEnemyKind::Stretched || e.kind == SurvivalEnemyKind::Mother ? 0.75f : 0.3f) * diff.rounds *
-                           (e.kind == SurvivalEnemyKind::Giant ? 0.0f : 1.0f) * scavenger * supplied;
-        const float health = (e.kind == SurvivalEnemyKind::Stretched ? 0.25f : 0.08f) * diff.drops * scavenger * supplied;
+        const float health = std::min(1.0f, (e.kind == SurvivalEnemyKind::Stretched ? 0.25f : 0.08f) * diff.drops * scavenger * supplied);
+        const float ammo = std::min(1.0f - health, (e.kind == SurvivalEnemyKind::Stretched || e.kind == SurvivalEnemyKind::Mother ? 0.75f : 0.3f) * diff.rounds *
+                                                       (e.kind == SurvivalEnemyKind::Giant ? 0.0f : 1.0f) * scavenger * supplied);
         const bool drought = (events_ & kEventDrought) != 0;
         const bool pipe_out = pipe_hits_ > 0 || std::any_of(pickups_.begin(), pickups_.end(), [](const Pickup& p) { return p.kind == SurvivalPickupKind::Pipe; });
         if (!drought && wave_ > 6 && !pipe_out && Rand() < 0.025f * scavenger) Drop(at, SurvivalPickupKind::Pipe, SurvivalWeapon::Handgun);
@@ -2555,7 +2587,7 @@ void SurvivalNight::Catch(Enemy& lisa) {
     hud_.caught = true;
     sprinting_ = false;
     sights_ = false;
-    reload_timer_ = 0.0f;
+    DropReload();
     if (low_heartbeat_ && game_.Audio()) game_.Audio()->StopPlayingId(low_heartbeat_, 0.2f);
     low_heartbeat_ = 0;
     LogInfo("survival: Lisa caught the player on wave {} ({}, {:.2f} m off, {})", wave_, Kind(lisa.kind).name, glm::length(to), caught_lethal_ ? "lethal" : "survivable");
@@ -2618,7 +2650,7 @@ void SurvivalNight::Die(int cause, bool caught) {
     hud_.dead_time = 0.0f;
     hud_.can_retry = false;
     const SurvivalProfile& profile = game_.SurvivalProfileData();
-    const int best_score = start_ == SurvivalStart::Daily ? (profile.daily_date == SurvivalToday() ? profile.daily_score : 0)
+    const int best_score = start_ == SurvivalStart::Daily ? (profile.daily_date == daily_date_ ? profile.daily_score : 0)
                                                           : profile.best_score[static_cast<size_t>(difficulty_)];
     hud_.cause = cause;
     hud_.caught_end = caught;
@@ -2633,7 +2665,7 @@ void SurvivalNight::Die(int cause, bool caught) {
     phase_ = SurvivalPhase::Dead;
     sprinting_ = false;
     sights_ = false;
-    reload_timer_ = 0.0f;
+    DropReload();
     dead_fall_ = 0.0f;
     dead_fall_speed_ = 0.0f;
     const Camera view = game_.ViewCamera(true);
@@ -2835,6 +2867,7 @@ void SurvivalNight::UpdateLaterNights(float dt) {
 
 void SurvivalNight::Midnight() {
     phase_ = SurvivalPhase::Break;
+    waves_cleared_ = wave_;
     StartCountdown(26.0f);
     Toll(12);
     midnight_ = 0.0f;
@@ -2907,8 +2940,8 @@ SurvivalWeapon SurvivalNight::AmmoNeeded() {
     return best;
 }
 
-void SurvivalNight::Drop(const glm::vec3& at, SurvivalPickupKind kind, SurvivalWeapon weapon) {
-    if (kind == SurvivalPickupKind::Ammo) {
+void SurvivalNight::Drop(const glm::vec3& at, SurvivalPickupKind kind, SurvivalWeapon weapon, bool always) {
+    if (kind == SurvivalPickupKind::Ammo && !always) {
         int ammo_on_road = 0;
         for (const Pickup& existing : pickups_) {
             if (existing.kind == SurvivalPickupKind::Ammo) ++ammo_on_road;
@@ -3030,7 +3063,7 @@ void SurvivalNight::SelectWeapon(SurvivalWeapon weapon, bool from_road) {
         if (!stowing_) PlaySound(swap_sound_, nullptr);
         stowing_ = true;
         pending_weapon_ = weapon;
-        reload_timer_ = 0.0f;
+        DropReload();
         sights_ = false;
         return;
     }
@@ -3043,7 +3076,7 @@ void SurvivalNight::TakeWeapon(SurvivalWeapon weapon) {
     weapon_ = weapon;
     if (weapon == SurvivalWeapon::Flashlight) sights_ = false;
     since_swap_ = 0.0f;
-    reload_timer_ = 0.0f;
+    DropReload();
     shot_timer_ = std::max(shot_timer_, 0.35f);
     swap_ = 1.0f;
     gun_ = GunAnim{};
@@ -3237,6 +3270,10 @@ void SurvivalNight::Impact(const glm::vec3& at, const glm::vec3& normal) {
         d.life = 0.14f + 0.16f * Rand();
         debris_.push_back(d);
     }
+    for (int i = 0; i < 3; ++i) {
+        const glm::vec3 r(Rand() - 0.5f, Rand() - 0.5f, Rand() - 0.5f);
+        Puff(at + normal * 0.03f, normal * (0.7f + 1.9f * Rand()) + r * 0.9f, 0.32f + 0.30f * Rand(), 0.5f + 0.6f * Rand(), 1.35f);
+    }
     if (vertical && Rand() < 0.55f) Play(impact_, &at, -2.0f, 0.9f + 0.25f * Rand());
     Mark hole;
     hole.kind = Mark::Kind::Hole;
@@ -3289,7 +3326,30 @@ void SurvivalNight::SpawnHealEffect(const glm::vec3& feet) {
     }
 }
 
+void SurvivalNight::Puff(const glm::vec3& at, const glm::vec3& velocity, float size, float life, float bright) {
+    Debris d;
+    d.kind = Debris::Kind::Smoke;
+    d.id = next_id_++;
+    d.position = at;
+    d.velocity = velocity;
+    d.spin = glm::vec3(bright, 0.0f, Rand() * 6.28f);
+    d.life = life;
+    d.size = size;
+    debris_.push_back(d);
+}
+
 void SurvivalNight::UpdateEffects(float dt) {
+    if (barrel_smoke_ > 0.0f) {
+        barrel_smoke_ -= dt;
+        barrel_wisp_ -= dt;
+        if (barrel_wisp_ <= 0.0f && weapon_ != SurvivalWeapon::Flashlight && !hud_.dead && !caught_) {
+            barrel_wisp_ += 0.045f;
+            const Camera view = game_.ViewCamera(true);
+            const glm::mat4 gun = BodyHoldsGun() ? DrawnWeaponTransform(view) : WeaponTransform(view);
+            Puff(glm::vec3(gun * glm::vec4(models_.guns[static_cast<size_t>(weapon_)].muzzle, 1.0f)), glm::vec3(0.0f, 0.10f, 0.0f), 0.09f + 0.05f * Rand(), 0.55f + 0.3f * Rand(),
+                 0.55f * std::min(1.0f, barrel_smoke_ / 0.6f));
+        }
+    }
     for (Tracer& t : tracers_) t.age += dt;
     std::erase_if(tracers_, [](const Tracer& t) { return t.age > std::max(0.05f, (glm::distance(t.from, t.to) + 3.0f) / 400.0f); });
     {
@@ -3303,6 +3363,12 @@ void SurvivalNight::UpdateEffects(float dt) {
         if (d.kind == Debris::Kind::Mist) {
             d.velocity *= std::exp(-dt * 6.0f);
             d.velocity.y -= 4.5f * dt;
+            d.position += d.velocity * dt;
+            continue;
+        }
+        if (d.kind == Debris::Kind::Smoke) {
+            d.velocity *= std::exp(-dt * 6.5f);
+            d.velocity += glm::vec3(0.55f, 1.5f, 0.35f) * dt;
             d.position += d.velocity * dt;
             continue;
         }
@@ -3379,21 +3445,71 @@ void SurvivalNight::StartReload() {
     WeaponState& state = weapons_[static_cast<size_t>(weapon_)];
     const WeaponSpec spec = Gun(weapon_);
     reload_from_empty_ = state.clip == 0;
+    reload_first_ = true;
+    reload_flourish_ = 0.0f;
     sprinting_ = false;
+    const float hurry = Spec(weapon_).reload / std::max(spec.reload, 0.05f);
+    std::shared_ptr<const audio::Media> sound;
     if (weapon_ == SurvivalWeapon::Handgun) {
-        reload_length_ = reload_from_empty_ ? 1.35f : 1.1f;
-        PlaySound(reload_from_empty_ ? reload_sound_ : reload_tactical_, nullptr);
+        reload_base_ = reload_from_empty_ ? 1.35f : 1.1f;
+        sound = reload_from_empty_ ? reload_sound_ : reload_tactical_;
     } else if (SurvivalCycled(weapon_)) {
-        reload_length_ = 0.25f + spec.reload;
+        reload_base_ = 0.25f * hurry + Spec(weapon_).reload;
         gun_.pumped_after_reload = false;
     } else {
-        reload_length_ = spec.reload;
-        PlaySound(weapon_ == SurvivalWeapon::Double ? double_reload_ : revolver_reload_, nullptr);
+        reload_base_ = Spec(weapon_).reload;
+        sound = weapon_ == SurvivalWeapon::Double ? double_reload_ : revolver_reload_;
     }
+    reload_length_ = reload_base_ / hurry;
     reload_timer_ = reload_length_;
+    if (sound && hurry > 1.02f) sound = survival_sounds::Hurried(survival_sounds::Hold(sound, true), 1.0f, hurry);
+    reload_voice_ = 0;
+    if (sound) PlaySound(sound, nullptr, &reload_voice_);
     gun_.magazine_dropped = false;
     gun_.cases_out = false;
+    gun_.item_home = false;
+    gun_.opened = false;
     LogInfo("survival: reload {} ({} in the gun, {} left)", Spec(weapon_).name_key, state.clip, state.reserve);
+}
+
+void SurvivalNight::DropReload() {
+    if (reload_timer_ > 0.0f && reload_voice_ && game_.Audio()) game_.Audio()->StopPlayingId(reload_voice_, 0.08f);
+    reload_voice_ = 0;
+    reload_timer_ = 0.0f;
+    reload_flourish_ = 0.0f;
+}
+
+float SurvivalNight::ReloadSeconds() const {
+    return reload_timer_ > 0.0f && reload_length_ > 0.0f ? (reload_length_ - reload_timer_) * reload_base_ / reload_length_ : 0.0f;
+}
+
+int SurvivalNight::RoundsGoingIn() const {
+    const WeaponState& state = weapons_[static_cast<size_t>(weapon_)];
+    return std::clamp(std::min(Gun(weapon_).clip_size - state.clip, state.reserve), 0, 6);
+}
+
+void SurvivalNight::Knock(float back, float climb, float turn, float roll) {
+    gun_kick_speed_ += glm::vec2(back, climb);
+    gun_twist_speed_ += glm::vec2(turn, roll);
+}
+
+bool SurvivalNight::StyleAt(ReloadStyle& style, float& p) const {
+    const bool reloading = reload_timer_ > 0.0f && reload_length_ > 0.05f;
+    if (!reloading && reload_flourish_ <= 0.0f) return false;
+    style = ActiveReloadStyle();
+    if (style == ReloadStyle::Standard) return false;
+    if (!reloading) {
+        p = 0.64f + 0.32f * (1.0f - reload_flourish_);
+        return style == ReloadStyle::Gunslinger;
+    }
+    p = std::clamp(1.0f - reload_timer_ / reload_length_, 0.0f, 1.0f);
+    if (style == ReloadStyle::Gunslinger) {
+        p = SurvivalCycled(weapon_) && !reload_first_ ? 0.5f : std::min(p, 0.5f);
+    } else if (SurvivalCycled(weapon_)) {
+        if (!reload_first_) p = std::max(p, 0.5f);
+        if (RoundsGoingIn() > 1) p = std::min(p, 0.5f);
+    }
+    return true;
 }
 
 float SurvivalNight::ShellStep() const {
@@ -3414,8 +3530,11 @@ void SurvivalNight::FinishReloadStep(bool cut) {
             --state.reserve;
             PlaySound(weapon_ == SurvivalWeapon::Lever ? lever_round_sound_ : shell_in_sound_, nullptr);
         }
+        reload_first_ = false;
+        gun_.item_home = false;
         if (!cut && state.clip < spec.clip_size && state.reserve > 0 && !fire_held_) {
             reload_length_ = spec.reload;
+            reload_base_ = Spec(weapon_).reload;
             reload_timer_ = spec.reload;
             return;
         }
@@ -3427,12 +3546,14 @@ void SurvivalNight::FinishReloadStep(bool cut) {
             PlaySound(weapon_ == SurvivalWeapon::Lever ? lever_sound_ : pump_sound_, nullptr);
         }
         reload_timer_ = 0.0f;
+        if (!cut && !fire_held_) reload_flourish_ = ActiveReloadStyle() == ReloadStyle::Gunslinger ? 1.0f : 0.0f;
         return;
     }
     const int take = std::min(spec.clip_size - state.clip, state.reserve);
     state.clip += take;
     state.reserve -= take;
     reload_timer_ = 0.0f;
+    reload_flourish_ = !fire_held_ && ActiveReloadStyle() == ReloadStyle::Gunslinger ? 1.0f : 0.0f;
     gun_.slide_locked = false;
 }
 
@@ -3460,6 +3581,31 @@ void SurvivalNight::Fire(const Camera& camera) {
     muzzle_ = 0.05f;
     muzzle_roll_ = Rand() * 6.28f;
     muzzle_size_ = 0.8f + 0.45f * Rand();
+    shot_age_ = 0.0f;
+    {
+        const glm::vec3 bore = glm::normalize(glm::vec3(gun[2]));
+        const bool shells = weapon_ == SurvivalWeapon::Shotgun || weapon_ == SurvivalWeapon::Double;
+        const int puffs = shells ? 7 : weapon_ == SurvivalWeapon::Handgun ? 3 : 5;
+        for (int i = 0; i < puffs; ++i) {
+            const glm::vec3 off(Rand() - 0.5f, Rand() - 0.5f, Rand() - 0.5f);
+            const float out = (static_cast<float>(i) + Rand()) / static_cast<float>(puffs);
+            Puff(muzzle_at_ + bore * (0.04f + 0.10f * out), bore * ((shells ? 5.5f : 3.6f) * (0.25f + out)) + off * (shells ? 1.5f : 0.9f),
+                 (shells ? 0.62f : weapon_ == SurvivalWeapon::Handgun ? 0.30f : 0.46f) * (0.7f + 0.6f * Rand()), 0.7f + 0.9f * Rand(), 1.0f);
+        }
+        const int embers = shells ? 9 : weapon_ == SurvivalWeapon::Handgun ? 2 : 4;
+        for (int i = 0; i < embers; ++i) {
+            Debris d;
+            d.kind = Debris::Kind::Spark;
+            d.id = next_id_++;
+            d.position = muzzle_at_ + bore * 0.05f;
+            d.velocity = glm::normalize(bore + glm::vec3(Rand() - 0.5f, Rand() - 0.4f, Rand() - 0.5f) * 0.55f) * (7.0f + 9.0f * Rand());
+            d.ground = d.position.y - 3.0f;
+            d.life = 0.07f + 0.13f * Rand();
+            debris_.push_back(d);
+        }
+        barrel_smoke_ = shells ? 1.6f : 1.0f;
+        barrel_wisp_ = 0.12f;
+    }
     bool landed = false, landed_head = false;
     const int kills_before = kills_;
     float landed_at = 0.0f;
@@ -3544,7 +3690,7 @@ void SurvivalNight::Fire(const Camera& camera) {
                 const float start = past + 0.25f;
                 if (start >= wall_at || !HitEnemy(origin + dir * start, dir, wall_at - start, through, next, t2, head2)) break;
                 past = start + t2;
-                Damage(*next, spec.damage * 0.6f * (head2 ? 2.0f : 1.0f), origin, origin + dir * past, dir, head2);
+                Damage(*next, spec.damage * 0.6f * (head2 ? 2.0f * head_gain / 3.0f * daily_head : 1.0f), origin, origin + dir * past, dir, head2);
                 end = past;
                 through = next;
             }
@@ -3589,8 +3735,10 @@ void SurvivalNight::Fire(const Camera& camera) {
     view_kick_speed_ += glm::vec2(kick, side) * 36.0f;
     p.pitch = Player::ClampPitch(p.pitch + kick * 0.3f);
     p.target_pitch = Player::ClampPitch(p.target_pitch + kick * 0.3f);
-    const float back = weapon_ == SurvivalWeapon::Handgun ? 0.05f : (SurvivalLongGun(weapon_) ? 0.044f : 0.05f) * (1.0f - 0.3f * aim_);
-    gun_kick_speed_ += glm::vec2(back, kick * (SurvivalLongGun(weapon_) ? 2.4f : 4.0f)) * 30.0f;
+    const float back = weapon_ == SurvivalWeapon::Handgun ? 0.062f : (SurvivalLongGun(weapon_) ? 0.044f : 0.05f) * (1.0f - 0.3f * aim_);
+    gun_kick_speed_ += glm::vec2(back, kick * (SurvivalLongGun(weapon_) ? 2.8f : weapon_ == SurvivalWeapon::Handgun ? 6.2f : 4.2f)) * 30.0f;
+    gun_twist_speed_ += glm::vec2((Rand() - 0.5f) * 1.6f, (Rand() < 0.35f ? 1.0f : -1.0f) * (0.6f + 0.6f * Rand()) * (SurvivalLongGun(weapon_) ? 1.0f : 2.0f)) *
+                        (std::min(kick, 0.07f) * (1.0f - 0.45f * aim_) * 30.0f);
     bloom_ = std::min(0.06f, bloom_ + spec.spread * 0.45f);
     shake_ = std::min(1.0f, shake_ + kick * 3.5f);
     sprinting_ = false;
@@ -3645,7 +3793,7 @@ void SurvivalNight::FlashBurst(const Camera& view) {
         if (game_.Collision().Raycast(camera.position, to / distance, distance, wall)) continue;
         Damage(e, spec.damage, camera.position, chest, to / distance, false);
         if (e.state == Enemy::State::Dying) continue;
-        const float stun = Kind(e.kind).stun;
+        const float stun = Kind(e.kind).stun * (start_ == SurvivalStart::Daily ? DailyMutatorById(daily_mutator_).stun_mult : 1.0f);
         if (stun <= 0.0f || e.state == Enemy::State::Rising) {
             e.slow = 0.8f;
         } else {
@@ -3839,7 +3987,7 @@ void SurvivalNight::UpdatePlayer(float dt, const InputState& input, const Camera
     }
     const bool forward = player.StickMagnitude() > 0.45f && std::abs(WrapAngle(player.StickHeading() - player.FoxYaw())) < 1.0f;
     if (sights_ && (pressed & kSurvivalSprint) != 0 && forward) sights_ = false;
-    const bool aiming = (aim_button || sights_) && !sprinting_ && reload_timer_ <= 0.0f && swap_ < 0.5f;
+    const bool aiming = (aim_button || sights_) && !sprinting_ && reload_timer_ <= 0.0f && reload_flourish_ <= 0.0f && swap_ < 0.5f;
     aim_ += ((aiming ? 1.0f : 0.0f) - aim_) * std::min(1.0f, dt * 8.0f);
     {
         const float after_shot = gun_.since_shot < 0.8f ? 1.0f - Smooth((gun_.since_shot - 0.5f) / 0.3f) : 0.0f;
@@ -3899,7 +4047,7 @@ void SurvivalNight::UpdatePlayer(float dt, const InputState& input, const Camera
     const float close = nearest < 3.6f ? 1.0f - Smooth((nearest - 1.6f) / 2.0f) : 0.0f;
     close_body_ += (close - close_body_) * std::min(1.0f, dt * 8.0f);
     if (nearest < 3.6f) close_body_at_ += (nearest - close_body_at_) * std::min(1.0f, dt * 10.0f);
-    fov_kick_ = 0.1f * sprint_weight - (zoom + sights_zoom * sights_w_) * aim_ * (1.0f - close_body_) - 0.012f * std::max(0.0f, 1.0f - gun_.since_shot / 0.08f);
+    fov_kick_ = 0.1f * sprint_weight - (zoom + sights_zoom * sights_w_) * aim_ * (1.0f - close_body_) - 0.020f * std::max(0.0f, 1.0f - gun_.since_shot / 0.10f);
     lean_ += (0.015f * sprint_weight * std::min(1.0f, player.StickMagnitude() * 1.5f) - lean_) * std::min(1.0f, dt * 7.0f);
     bob_weight_ += (std::min(1.0f, player.StickMagnitude()) - bob_weight_) * std::min(1.0f, dt * 6.0f);
     const float error = run_stride::AdvanceBob(bob_phase_, bob_steps_, player.sounding_steps, player.StickMagnitude(), player.sprint_rate, dt);
@@ -3972,6 +4120,10 @@ void SurvivalNight::UpdatePlayer(float dt, const InputState& input, const Camera
         return;
     }
     fire_buffer_ = (pressed & kSurvivalFire) != 0 ? std::max(fire_buffer_, 0.12f) : std::max(0.0f, fire_buffer_ - dt);
+    if (reload_flourish_ > 0.0f) {
+        const bool wanted = fire_buffer_ > 0.0f || (held & kSurvivalAim) != 0 || sights_ || sprinting_ || melee_timer_ >= 0.0f || throw_timer_ >= 0.0f;
+        reload_flourish_ = std::max(0.0f, reload_flourish_ - dt / (wanted ? 0.1f : 0.42f));
+    }
     if (weapon_ == SurvivalWeapon::Magnum && gun_.trigger >= 0.0f) {
         if (melee_timer_ >= 0.0f || throw_timer_ >= 0.0f || swap_ >= 0.25f) {
             gun_.trigger = -1.0f;
@@ -3981,7 +4133,7 @@ void SurvivalNight::UpdatePlayer(float dt, const InputState& input, const Camera
         if (gun_.trigger >= 0.07f) Fire(camera);
         return;
     }
-    if (fire_buffer_ > 0.0f && reload_timer_ <= 0.0f && shot_timer_ <= 0.0f && swap_ < 0.25f && sprint_weight < 0.4f && melee_timer_ < 0.0f &&
+    if (fire_buffer_ > 0.0f && reload_timer_ <= 0.0f && reload_flourish_ <= 0.0f && shot_timer_ <= 0.0f && swap_ < 0.25f && sprint_weight < 0.4f && melee_timer_ < 0.0f &&
         throw_timer_ < 0.0f) {
         fire_buffer_ = 0.0f;
         if (weapon_ == SurvivalWeapon::Flashlight) {
@@ -4000,22 +4152,25 @@ void SurvivalNight::UpdateGun(float dt) {
     const glm::mat4 gun = WeaponTransform(game_.ViewCamera(true));
     const SurvivalGunModel& model = models_.guns[static_cast<size_t>(weapon_)];
     const bool reloading = reload_timer_ > 0.0f;
-    const float t = reloading ? reload_length_ - reload_timer_ : 0.0f;
+    const float t = ReloadSeconds();
+    const float along = reloading ? 1.0f - reload_timer_ / std::max(reload_length_, 0.01f) : 0.0f;
     switch (weapon_) {
     case SurvivalWeapon::Handgun: {
-        if (!g.slide_locked) g.slide = std::max(0.0f, g.slide - dt / 0.06f);
+        if (!g.slide_locked) g.slide = std::max(0.0f, g.slide - dt / 0.085f);
         if (g.since_shot < 0.025f) g.slide = 1.0f;
         if (reloading) {
-            g.reload_at = t / reload_length_;
+            g.reload_at = along;
             g.tilt = 1.0f;
             ReloadPose pose;
             const bool home = ReloadNow(pose) && pose.seat > 0.98f;
             g.magazine = home ? 0.0f : t < 0.18f ? Smooth((t - 0.02f) / 0.12f) : 1.0f;
             if (!g.magazine_dropped && t > 0.1f) {
                 g.magazine_dropped = true;
+                Knock(0.0f, 0.55f, 0.35f, -0.7f);
                 Eject(Debris::Kind::Magazine, gun, glm::vec3(0.0f, -0.05f, -0.03f));
             }
             if (reload_from_empty_ && t >= 1.1f) {
+                if (g.slide_locked) Knock(-0.22f, -1.1f, 0.0f, 0.9f);
                 g.slide_locked = false;
                 g.slide = std::max(0.0f, 1.0f - (t - 1.1f) / 0.025f);
             }
@@ -4036,8 +4191,10 @@ void SurvivalNight::UpdateGun(float dt) {
                 if (g.shell_pending && p >= 0.12f) {
                     g.shell_pending = false;
                     Eject(Debris::Kind::Shell, gun, model.ejection);
+                    Knock(0.30f, 0.5f, 0.25f, -0.8f);
                 }
                 if (p > 0.32f) {
+                    Knock(-0.26f, -0.45f, -0.2f, 0.6f);
                     g.slide = 0.0f;
                     g.pumping = false;
                 }
@@ -4057,7 +4214,7 @@ void SurvivalNight::UpdateGun(float dt) {
         g.cylinder += (g.cylinder_to - g.cylinder) * std::min(1.0f, dt * 22.0f);
         g.hammer = g.trigger >= 0.0f ? Smooth(g.trigger / 0.07f) : std::max(0.0f, g.hammer - dt / 0.02f);
         if (reloading) {
-            g.reload_at = t / reload_length_;
+            g.reload_at = along;
             g.tilt = 1.0f;
             if (!g.cases_out && g.reload_at > model.reload.eject) {
                 g.cases_out = true;
@@ -4092,6 +4249,7 @@ void SurvivalNight::UpdateGun(float dt) {
                     debris_.back().velocity = glm::mat3(gun) * glm::vec3(0.4f * (Rand() - 0.5f), 2.6f + Rand(), -0.6f);
                 }
                 if (p > 0.4f) {
+                    Knock(-0.16f, 0.7f, 0.2f, 0.7f);
                     g.lever = 0.0f;
                     g.pumping = false;
                 }
@@ -4109,7 +4267,7 @@ void SurvivalNight::UpdateGun(float dt) {
     }
     case SurvivalWeapon::Double: {
         if (reloading) {
-            g.reload_at = t / reload_length_;
+            g.reload_at = along;
             g.tilt = 1.0f;
             if (!g.cases_out && g.reload_at > model.reload.eject) {
                 g.cases_out = true;
@@ -4130,12 +4288,31 @@ void SurvivalNight::UpdateGun(float dt) {
     }
     default: break;
     }
+    if (ReloadPose pose; reloading && ReloadNow(pose)) {
+        if (!g.item_home && pose.seat > 0.9f) {
+            g.item_home = true;
+            switch (weapon_) {
+            case SurvivalWeapon::Handgun: Knock(-0.10f, 1.9f, -0.4f, 1.0f); break;
+            case SurvivalWeapon::Magnum: Knock(-0.20f, -1.0f, 0.4f, -0.7f); break;
+            case SurvivalWeapon::Double: Knock(-0.16f, -0.8f, 0.3f, 0.5f); break;
+            default: Knock(-0.12f, 0.7f, 0.4f * (Rand() - 0.3f), 0.6f + 0.4f * Rand()); break;
+            }
+        }
+        if (!g.opened && pose.open > 0.85f) {
+            g.opened = true;
+            Knock(0.06f, weapon_ == SurvivalWeapon::Double ? -1.3f : 0.5f, 0.2f, weapon_ == SurvivalWeapon::Double ? 0.4f : -1.3f);
+        } else if (g.opened && pose.open < 0.08f) {
+            g.opened = false;
+            Knock(0.08f, weapon_ == SurvivalWeapon::Double ? 1.9f : 0.6f, -0.2f, weapon_ == SurvivalWeapon::Double ? -0.6f : 1.8f);
+        }
+    }
     const float heavy = weapon_ == SurvivalWeapon::Shotgun || weapon_ == SurvivalWeapon::Double ? 1.0f
                         : weapon_ == SurvivalWeapon::Lever                                      ? 0.9f
                         : weapon_ == SurvivalWeapon::Magnum                                     ? 0.8f
                                                                                                 : 0.0f;
     Spring(view_kick_, view_kick_speed_, glm::mix(170.0f, 95.0f, heavy), glm::mix(21.0f, 15.5f, heavy), dt);
-    Spring(gun_kick_, gun_kick_speed_, glm::mix(300.0f, 120.0f, heavy), glm::mix(29.0f, 18.0f, heavy), dt);
+    Spring(gun_kick_, gun_kick_speed_, glm::mix(205.0f, 105.0f, heavy), glm::mix(21.5f, 15.0f, heavy), dt);
+    Spring(gun_twist_, gun_twist_speed_, glm::mix(190.0f, 110.0f, heavy), glm::mix(17.0f, 13.5f, heavy), dt);
 }
 
 void SurvivalNight::AimChestLamp(float dt) {
@@ -4271,6 +4448,7 @@ void SurvivalNight::Update(float dt, const InputState& input, const Camera& came
     hud_.hurt_arc = std::max(0.0f, hud_.hurt_arc - dt * 0.8f);
     static const bool flash_hold = std::getenv("PT_SURVIVAL_FLASH_HOLD") != nullptr;
     muzzle_ = flash_hold && muzzle_ > 0.0f ? muzzle_ : std::max(0.0f, muzzle_ - dt);
+    shot_age_ = flash_hold && shot_age_ < 1.0f ? 0.0f : shot_age_ + dt;
     burst_light_ = std::max(0.0f, burst_light_ - dt);
     AimChestLamp(dt);
     UpdatePlayer(dt, input, camera);
@@ -4363,6 +4541,7 @@ void SurvivalNight::Update(float dt, const InputState& input, const Camera& came
                 phase_ = SurvivalPhase::Break;
                 StartCountdown(12.0f);
                 Banner("pc_survival_cleared", SurvivalWaveInNight(wave_), 3.5f);
+                waves_cleared_ = wave_;
                 const bool clean = wave_hurt_ <= 0.0f;
                 const int bonus = 100 * wave_ * (clean ? 2 : 1);
                 score_ += bonus;
@@ -4373,7 +4552,7 @@ void SurvivalNight::Update(float dt, const InputState& input, const Camera& came
                 if (wave_ == 75) Unlock(kUnlockNickel);
                 if (start_ == SurvivalStart::Daily && wave_ == 10) {
                     SurvivalProfile& prof = game_.SurvivalProfileData();
-                    const int today = SurvivalToday();
+                    const int today = daily_date_;
                     if (prof.daily_last_win_date != today) {
                         daily_goal_fresh_ = true;
                         prof.daily_streak = (prof.daily_last_win_date == SurvivalYesterday(today)) ? (prof.daily_streak + 1) : 1;

@@ -1,0 +1,22 @@
+# after f160's exit: the ending, its credits, the port's credits page, "Explore the street?" answered Walk, and the way back to the house
+sstep 33
+swait 90
+sui menukey accept
+swait 90
+sexpect menu 1
+sexpect pcrow pc_street_walk
+sshot {shots}/street_question.png
+sktap Return
+sstep 31
+swait 160
+sktap Escape
+swait 90
+sexpect menu 1
+sktap H
+swait 10
+sktap Return
+swait 120
+sexpect menu 1
+sexpect page 1
+sexpect pcrow pc_game_plus_yes
+sshot {shots}/gameplus_question.png

@@ -27,6 +27,7 @@ struct Take {
 };
 Take Hold(Sound media, bool decode);
 Sound Varied(const Take& take, float gain, float speed);
+Sound Hurried(const Take& take, float gain, float rate);
 
 Sound Gunshot(float thump_hz, float thump_decay, float blast_decay, float blast_hz, float tail, float peak, unsigned seed);
 Sound DryFire();

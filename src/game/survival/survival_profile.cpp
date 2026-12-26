@@ -29,8 +29,8 @@ std::string SaveCheckpoint(const SurvivalCheckpoint& c) {
     for (size_t i = 0; i < c.weapons.size(); ++i) {
         w += std::format("{}{}:{}:{}", i ? "/" : "", c.weapons[i][0], c.weapons[i][1], c.weapons[i][2]);
     }
-    return std::format("{},{},{:.0f},{},{},{},{},{},{},{},{},{:.0f}", c.wave, w, c.max_health, c.boons.empty() ? "-" : c.boons, c.flares, c.score,
-                       c.kills, c.headshots, c.shots, c.hits, c.best_chain, c.run_time);
+    return std::format("{},{},{:.0f},{},{},{},{},{},{},{},{},{:.0f},{},{},{}", c.wave, w, c.max_health, c.boons.empty() ? "-" : c.boons, c.flares, c.score,
+                       c.kills, c.headshots, c.shots, c.hits, c.best_chain, c.run_time, c.missions, c.bosses, c.paid);
 }
 
 SurvivalCheckpoint LoadCheckpoint(const std::string& s) {
@@ -53,6 +53,11 @@ SurvivalCheckpoint LoadCheckpoint(const std::string& s) {
     c.hits = Int(f[9]);
     c.best_chain = Int(f[10]);
     c.run_time = static_cast<float>(std::atof(f[11].c_str()));
+    if (f.size() >= 15) {
+        c.missions = std::max(0, Int(f[12]));
+        c.bosses = std::max(0, Int(f[13]));
+        c.paid = Int(f[14]);
+    }
     if (c.wave < 2 || c.max_health < 1.0f) c = SurvivalCheckpoint{};
     return c;
 }

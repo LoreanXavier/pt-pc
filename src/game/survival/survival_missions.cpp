@@ -930,7 +930,7 @@ bool SurvivalNight::StartSupply() {
     supply_at_.y = GroundAt(supply_at_ + glm::vec3(0.0f, feet.y + 1.0f, 0.0f), feet.y);
     supply_ids_.clear();
     auto box = [&](glm::vec2 side, SurvivalPickupKind kind, SurvivalWeapon weapon) {
-        Drop(supply_at_ + glm::vec3(side.x, 0.0f, side.y), kind, weapon);
+        Drop(supply_at_ + glm::vec3(side.x, 0.0f, side.y), kind, weapon, true);
         pickups_.back().life = 240.0f;
         supply_ids_.push_back(pickups_.back().id);
     };

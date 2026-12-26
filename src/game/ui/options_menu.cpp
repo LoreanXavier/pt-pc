@@ -246,7 +246,8 @@ bool OptionsMenu::Init(UiAssets& assets) {
     entry_bar_ = button_bar(entry_group_, glm::vec2(entry_text_node.translate) + kEntryBarShift, "entry");
     const ui::UifNode& back_text_node = *derived_->FindById(kBack);
     back_bar_ = button_bar(kContent, glm::vec2(back_text_node.translate) + kButtonBarShift, "back");
-    pc_.Build(*derived_, icon_atlas, icon_glow);
+    support_bar_ = button_bar(kContent, glm::vec2(0.0f), "support");
+    pc_.Build(*derived_);
     prompt_nodes_ = {
         {kBrightnessIcon, kBrightnessGlow, {PromptButton::DpadLeftRight, KeyAction::PadLeft, KeyAction::PadRight}},
         {kSubtitleIcon, kSubtitleGlow, {PromptButton::DpadUpDown, KeyAction::PadUp, KeyAction::PadDown}},
@@ -254,7 +255,6 @@ bool OptionsMenu::Init(UiAssets& assets) {
         {kSquareIcon, kSquareGlow, {PromptButton::Square, KeyAction::Cancel, KeyAction::Cancel}},
         {kBackIcon, kBackGlow, {PromptButton::Options, KeyAction::Menu, KeyAction::Menu}},
         {entry_icon_, entry_glow_, {PromptButton::Cross, KeyAction::PcSettings, KeyAction::PcSettings}},
-        {pc_.BackIcon(), pc_.BackGlow(), {PromptButton::Circle, KeyAction::Menu, KeyAction::Menu}},
         {quit_icon_, quit_glow_, {PromptButton::R1, KeyAction::MenuQuit, KeyAction::MenuQuit}},
         {street_icon_, street_glow_, {PromptButton::L1, KeyAction::MenuHouse, KeyAction::MenuHouse}},
         {crosshair_icon_, crosshair_glow_, {PromptButton::L3, KeyAction::MenuCrosshair, KeyAction::MenuCrosshair}},
@@ -435,7 +435,7 @@ void OptionsMenu::ApplyPrompts() {
             state.positions = std::move(positions);
         }
     }
-    for (const uint16_t id : {pc_.Help(), pc_.NavigationText(), pc_.TabPrevText(), pc_.TabNextText(), pc_.DonateText(), pc_.UpdateText()}) {
+    for (const uint16_t id : {pc_.Help(), pc_.NavigationText(), pc_.TabPrevText(), pc_.TabNextText(), pc_.BackText(), pc_.DonateText(), pc_.UpdateText()}) {
         UifNodeState& help = view_.State(id);
         help.inline_pictures.clear();
         if (help.text && HasPromptTokens(*help.text)) {
@@ -778,8 +778,23 @@ void OptionsMenu::Update(Game& game, const MenuInput& raw_input, float dt) {
             promo_toast_t_ = std::min(1.0f, promo_toast_t_ + dt * 2.5f);
             if (state_ == State::Active) survival_promo_seen_ = true;
         }
-        const float ramp = std::clamp(hover_frame_ / 6.0f, 0.0f, 1.0f);
-        const float flash = std::max(SelectionFlash(hover_frame_), ramp * ramp * (3.0f - 2.0f * ramp));
+        const auto bar_alpha = [&](float frame) {
+            const float ramp = std::clamp(frame / 6.0f, 0.0f, 1.0f);
+            return std::max(SelectionFlash(frame), ramp * ramp * (3.0f - 2.0f * ramp));
+        };
+        const float flash = bar_alpha(hover_frame_);
+        support_frame_ += dt * 60.0f;
+        {
+            auto& st = view_.State(support_bar_);
+            st.visible = shown && support_hover_.has_value();
+            if (support_hover_) {
+                const glm::vec4 box = *support_hover_;
+                const glm::vec2 content = view_.WorldPosition(kContent);
+                st.offset = glm::vec2((box.x + box.z) * 0.5f - 640.0f, 360.0f - (box.y + box.w) * 0.5f) / UiCanvas::kUnit - content;
+                st.scale = glm::vec2(((box.z - box.x) * 0.5f / UiCanvas::kUnit + 4.3f) / bar_half_, 1.0f);
+                st.color = glm::vec4(1.0f, 1.0f, 1.0f, bar_alpha(support_frame_));
+            }
+        }
         for (const auto& [bar, label, button, allowed] : {
                  std::tuple{entry_bar_, entry_label_, Button::PcSettings, pc_source_ != nullptr},
                  std::tuple{back_bar_, kBack, Button::Back, true},

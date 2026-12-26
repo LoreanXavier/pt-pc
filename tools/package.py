@@ -325,6 +325,14 @@ DATA_PACK = "extras.pak"
 LOOSE_DATA = "lisa_date"
 
 
+def copy_concept(source: Path, target: Path):
+    """the concept film's loop, its script without comments"""
+    shutil.copytree(source, target)
+    for script in target.glob("*.lua"):
+        text = re.sub(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|--[^\n]*""", lambda m: m[1] or "", script.read_text(encoding="utf-8"))
+        script.write_text(re.sub(r"[ \t]*\n(?:[ \t]*\n)*", "\n", text), encoding="utf-8", newline="\n")
+
+
 def refuse_loose_data(root: Path):
     """a package must not hold the data pack's files loose: the folder by its name, or any file equal to one of its sources"""
     loose = [p for p in root.rglob("*") if p.name.lower() == LOOSE_DATA]
@@ -355,8 +363,6 @@ def main():
     parser.add_argument("--out", default=str(REPO / "dist"))
     parser.add_argument("--exe", help="Explicit executable: pt_release.exe for the release 1.0 game (loop browser locked until the game "
                         "is finished, PT_RELEASE_LOCKS); shipped as pt.exe")
-    parser.add_argument("--game", default=str(REPO / "game" / "CUSA01127"),
-                        help="the game files, for the loop browser previews (shot by the packaged exe, --make-loop-previews)")
     args = parser.parse_args()
     build = Path(args.build)
     exe = Path(args.exe) if args.exe else build / "pt.exe"
@@ -405,6 +411,8 @@ def main():
     # the survival night's guns (assets/survival, the port's own models): their glTF files and guns.json
     if (build / "survival").is_dir():
         shutil.copytree(build / "survival", root / "survival")
+    # the concept film's loop, from its source folder: the build folder may still hold files the loop no longer has
+    copy_concept(REPO / "assets" / "concept", root / "concept")
     # the port's data pack (src/engine/fs/data_pack.h, built by the build from assets/); its loose source folder never ships,
     # and a copy older builds left in the build folder stays out
     if not (build / DATA_PACK).is_file():
@@ -412,27 +420,8 @@ def main():
     shutil.copy2(build / DATA_PACK, root / DATA_PACK)
     if (build / LOOSE_DATA).exists():
         print(f"left out {LOOSE_DATA}/: loose files of an older build, packed in {DATA_PACK} now")
-    # the loop browser's previews are shot by the packaged game itself from each entry's real start (pt.exe --make-loop-previews,
-    # docs/gameplay.md loop browser); without the game files the game shoots them on the player's PC at the browser's first use
-    if exe_name != "pt.exe":
-        # a Linux build is cross built and cannot run on the machine that packages it; tools/ci/release.py copies the previews the
-        # Windows package shot into the Linux folder (without them the game shoots them at the browser's first use)
-        print(f"loop browser previews skipped: {exe_name} is not a Windows build and cannot run here")
-    elif Path(args.game).is_dir():
-        previews = root / "loop-previews"
-        subprocess.run([str(root / "pt.exe"), "--make-loop-previews", str(previews), "--game", args.game], cwd=root, check=True,
-                       timeout=1800)
-        shots = sorted(previews.glob("loop-*.png"))
-        print(f"loop browser previews: {len(shots)}")
-        # the game shows them only with all 18 and the capture's version.txt; a capture that dropped one fails the package
-        if len(shots) != 18 or not (previews / "version.txt").is_file():
-            sys.exit(f"loop browser previews incomplete: {len(shots)} of 18, see {previews / 'capture.log'}")
-        for extra in ("capture.txt", "capture.log", "preview.ini"):
-            (previews / extra).unlink(missing_ok=True)
-        # the capture run's own Vulkan pipeline cache (this machine's GPU and driver) is no part of the package
-        shutil.rmtree(previews / "pipeline-cache", ignore_errors=True)
-    else:
-        print(f"loop browser previews skipped: no game files at {args.game}")
+    # the loop browser's previews, kept in the repository (docs/gameplay.md loop browser)
+    shutil.copytree(REPO / "assets" / "loop-previews", root / "loop-previews")
     # the port's own ReShade for the DLSS 5 community route (tools/build_reshade.py), which pt-updater installs over Autopilot's
     if (build / "reshade" / "dxgi.dll").is_file():
         (root / "reshade").mkdir()

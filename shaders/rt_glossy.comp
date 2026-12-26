@@ -85,14 +85,16 @@ void main() {
     ivec2 pixel = min(half_pixel * 2, size - 1);
     float depth = ImgFetch(IMG_DEPTH, pixel).x;
     vec4 g_material = ImgFetch(IMG_MATERIAL, pixel);
+    vec4 g_normal = ImgFetch(IMG_NORMAL, pixel);
     float roughness = g_material.x;
+    bool concept_hair = g_normal.w < -1.75 && g_normal.w > -9.0;
     vec4 mat0 = Img(RES_MATERIAL, SMP_POINT_CLAMP, vec2(g_material.z, 0.25));
-    if (depth <= 0.0 || roughness > pass.f0.z || g_material.y * Luma709(mat0.rgb) < 0.004) {
+    if (depth <= 0.0 || concept_hair || roughness > pass.f0.z || g_material.y * Luma709(mat0.rgb) < 0.004) {
         imageStore(rt_glossy_raw, half_pixel, vec4(0.0, 0.0, 0.0, -1.0));
         return;
     }
     mat3 to_world = mat3(v.inv_view);
-    vec3 n = normalize(to_world * DecodeNormal(ImgFetch(IMG_NORMAL, pixel).xyz));
+    vec3 n = normalize(to_world * DecodeNormal(g_normal.xyz));
     if (pass.f0.w > 0.5 && dot(n, pass.f1.xyz) >= 0.9) {
         imageStore(rt_glossy_raw, half_pixel, vec4(0.0, 0.0, 0.0, -1.0));
         return;
@@ -143,7 +145,8 @@ void main() {
                 vec4 tex = textureLod(PT_TEX2D(m.albedo), hs.uv, 2.0);
                 result = LightCap(m.albedo_factor.rgb * tex.rgb * m.params.y, 32.0) * Saturate(m.albedo_factor.a * tex.a);
             } else if (m.kind == KIND_DEFERRED) {
-                vec3 albedo = ((m.flags & MAT_CONSTANT_COLOR) != 0u ? m.albedo_factor.rgb : textureLod(PT_TEX2D(m.albedo), hs.uv, 2.0).rgb) * hs.tint;
+                vec3 base_albedo = (m.flags & MAT_CONSTANT_COLOR) != 0u ? m.albedo_factor.rgb : textureLod(PT_TEX2D(m.albedo), hs.uv, 2.0).rgb;
+                vec3 albedo = ConceptRtAlbedo(m, base_albedo) * hs.tint;
                 vec3 ambient = RtFullAmbient(hit, hs.normal, pass.ids.w);
                 result = albedo * (ambient + RtFullDirect(hit, hs.normal, pass.ids.y, false, rng, vec2(half_pixel), v.exposure.w));
             }

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -85,6 +86,10 @@ public:
 
     State CurrentState() const { return state_; }
     float ShownAlpha() const;
+    void SetSupportHover(std::optional<glm::vec4> box) {
+        if (box.has_value() != support_hover_.has_value()) support_frame_ = 0.0f;
+        support_hover_ = box;
+    }
     bool IsOpen() const { return state_ != State::Closed; }
     bool FirstBoot() const { return first_boot_; }
     bool PictureFullScreen() const { return state_ == State::Active && page_ == Page::Pc && pc_.FullScreen(); }
@@ -170,6 +175,9 @@ private:
     Button ButtonAt(glm::vec2 units) const;
     uint16_t entry_bar_ = 0;
     uint16_t back_bar_ = 0;
+    uint16_t support_bar_ = 0;
+    std::optional<glm::vec4> support_hover_;
+    float support_frame_ = 0.0f;
     uint16_t quit_bar_ = 0;
     uint16_t street_bar_ = 0;
     uint16_t crosshair_bar_ = 0;

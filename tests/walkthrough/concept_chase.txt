@@ -1,0 +1,35 @@
+sstep 36
+swait 30
+# Phase A: Live hsh chase in End Set bloody corridor -> stand still -> caught by hsh_grab -> Lisa jumpscare -> respawn
+sconcept_state end_chase_live 0
+swait 10
+sface 0.0 1.2 2.6
+swait 1480
+slog
+# Full forward input only. From -1.6 the run should cover over 7 metres in
+# three seconds even with the initial acceleration. Walking would end at -6.
+sstick 0 1 180
+slog
+# Get through the moving door and check the landing.
+goto 0.0 0.0 -18.5 1400
+slog
+swait 380
+slog
+goto 0.15 0.0 -20.90 320
+sface 0.0 1.2 -2.5
+swait 120
+slog
+goto 1.92 0.03 -20.70 330
+# Waiting longer than the former automatic fade must leave the stairs playable.
+swait 390
+slog
+goto 4.54 -1.84 -20.70 520
+sface 6.65 -1.38 -20.70
+swait 21
+slog
+goto 6.18 -2.56 -20.70 460
+sface 6.65 -1.43 -20.70
+swait 174
+sstep 28
+slog
+squit

@@ -101,12 +101,18 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
         };
         const float size = exposure.bloom_size;
         const float weight = exposure.bloom_weight;
-        if (hdr_post_ && !(size >= 0.1f && size < 0.2f)) {
-            const int passes = std::clamp(static_cast<int>(std::floor(size * 10.0f)), 1, 64);
+        if ((hdr_post_ || lighting.screen.concept_mode) && !(size >= 0.1f && size < 0.2f)) {
+            const int raw_passes = std::clamp(static_cast<int>(std::floor(size * 10.0f)), 1, 64);
+            const int passes = hdr_post_ ? raw_passes : std::clamp(static_cast<int>(std::floor(size * 4.2f)), 2, 10);
             const glm::vec4 saved_f1 = push.f1;
             for (int i = 0; i < passes; ++i) {
-                const float sigma = std::sqrt(static_cast<float>(i * i + (i + 1) * (i + 1)));
-                const float gain = i == 0 ? weight : 1.0f;
+                const float sigma = hdr_post_
+                    ? std::sqrt(static_cast<float>(i * i + (i + 1) * (i + 1)))
+                    : (1.15f + 0.70f * static_cast<float>(i));
+                const float gain = (i == 0) ? (hdr_post_ ? weight : std::min(weight, 1.85f)) : (hdr_post_ ? 1.0f : 0.78f);
+                const float sum_w = hdr_post_
+                    ? (weight / static_cast<float>(passes))
+                    : (weight / std::max(1.0f, static_cast<float>(passes) * 0.58f));
                 blur(0, 1, kawase_, glm::vec4(sigma, gain, 0.0f, 1.0f), false);
                 cmd.UseTargets({{&bloom_[1], gpu::Layout::ShaderReadOnly},
                                  {&bloom_[0], gpu::Layout::ColorAttachment},
@@ -114,7 +120,7 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
                 cmd.BeginPass(bloom_[0].Extent(), {{&bloom_[0], false, {}}, {&bloom_[2], i == 0, {}}});
                 push.ids.x = kSlots[1];
                 push.f0 = glm::vec4(sigma, gain, 0.0f, 2.0f);
-                push.f1 = glm::vec4(weight / static_cast<float>(passes), 0.0f, 0.0f, 0.0f);
+                push.f1 = glm::vec4(sum_w, 0.0f, 0.0f, 0.0f);
                 Fullscreen(cmd, kawase_sum_, push);
                 cmd.EndPass();
             }
@@ -215,6 +221,14 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
         lut.f0 = glm::vec4(0.0f, lut_blend, 1.0f, 1.0f);
         lut.f1 = glm::vec4(graphics.deband ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         lut.f2 = glm::vec4(screen.black_lift, 0.0f);
+        if (screen.concept_mode && screen.concept_grade_active) {
+            lut.m[0] = glm::vec4(screen.concept_saturation, screen.concept_contrast, screen.concept_highlight_roll, 1.0f);
+            lut.m[1] = glm::vec4(screen.concept_shadow_tint, screen.concept_mid_gamma);
+            lut.m[2] = glm::vec4(screen.concept_highlight_tint, 0.36f);
+            lut.m[3] = glm::vec4(screen.concept_lift, screen.concept_burnt);
+        } else {
+            lut.m = glm::mat4(0.0f);
+        }
         run(tonemap_, lut);
     }
     if (street_blur) {
@@ -292,20 +306,45 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
 
     const bool grain = toggles.film_grain && screen.film_grain && lighting.valid;
     const bool distortion = toggles.distortion && screen.screen_distortion && lighting.valid;
-    const bool hdr_sharpen = hdr_post_ && graphics.clarity > 0.0f;
-    if (hdr_sharpen && distortion) {
+    const bool concept_soft_active = screen.concept_mode && (screen.concept_softness > 0.001f || screen.concept_smear_px > 0.1f);
+    if (concept_soft_active && concept_soft_) {
+        if (screen.concept_softness > 0.001f) {
+            const float sigma_px = std::clamp(screen.concept_softness, 0.0f, 3.0f) * 1.4f;
+            gpu::PassPush soft_p;
+            soft_p.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
+            soft_p.f2 = glm::vec4(0.0f, 0.0f, sigma_px, 1.0f);
+            run(concept_soft_, soft_p);
+            soft_p.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
+            soft_p.f2 = glm::vec4(0.0f, 0.0f, sigma_px, 2.0f);
+            run(concept_soft_, soft_p);
+        }
+        if (screen.concept_smear_px > 0.1f) {
+            const float rad = screen.concept_smear_angle_deg * 0.01745329252f;
+            gpu::PassPush smear_p;
+            smear_p.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
+            smear_p.f2 = glm::vec4(std::cos(rad), std::sin(rad), std::clamp(screen.concept_smear_px, 0.0f, 80.0f), 3.0f);
+            run(concept_soft_, smear_p);
+        }
+    }
+    const bool hdr_sharpen = hdr_post_ && graphics.clarity > 0.0f && !concept_soft_active;
+    if (hdr_sharpen && (distortion || screen.concept_mode)) {
         push.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
-        push.f0 = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        push.f0 = glm::vec4(distortion ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         push.f1 = glm::vec4(0.0f);
+        push.f2 = screen.concept_mode
+                      ? glm::vec4(screen.concept_ca_px, screen.concept_vignette, screen.concept_softness, 0.0f)
+                      : glm::vec4(0.0f);
         run(screen_fx_, push);
     }
     push.ids = glm::uvec4(ldr_index(current), 0, 0, post_view_);
     push.f0 = glm::vec4(distortion && !hdr_sharpen ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     push.f1 = glm::vec4(graphics.clarity, graphics.deband ? 1.0f : 0.0f, hdr_sharpen ? 1.0f : 0.0f, 0.0f);
+    push.f2 = screen.concept_mode ? glm::vec4(screen.concept_ca_px, screen.concept_vignette, screen.concept_softness, 0.0f) : glm::vec4(0.0f);
     if (vhs) {
         run(screen_fx_, push);
         push.ids.x = ldr_index(current);
         push.ids.y = static_cast<uint32_t>(tape_time_ * 30.0);
+        push.ids.z = screen.concept_mode ? 1u : 0u;
     }
     RenderTarget output;
     output.image = renderer_->SceneColor();
@@ -315,7 +354,8 @@ void SceneRenderer::RecordPost(gpu::CommandList& cmd, const SceneLighting& light
     Fullscreen(cmd, vhs ? vhs_filter_ : screen_fx_, push);
     renderer_->grain[0] = grain ? 1.0f : 0.0f;
     renderer_->grain[1] = screen.grain_alt ? 1.0f : 0.0f;
-    renderer_->grain[2] = screen.grain_strength * graphics.film_grain;
+    const float concept_grain_scale = concept_soft_active ? 0.015f : 1.0f;
+    renderer_->grain[2] = screen.grain_strength * graphics.film_grain * concept_grain_scale;
     renderer_->grain[3] = static_cast<float>(graphics.film_grain_type);
     renderer_->grain_offset[0] = screen.grain_offset.x;
     renderer_->grain_offset[1] = screen.grain_offset.y;
@@ -358,7 +398,8 @@ bool SceneRenderer::RecordDepthOfField(gpu::CommandList& cmd, const ScreenSettin
     const float f = screen.focal_length * 0.001f;
     const float d = std::max(screen.focus_distance, 1.0e-5f);
     const float s = std::max(0.0f, f * f / aperture / std::max(d - f, 1.0e-5f)) * 26666.666f;
-    const float near_limit = std::min((d - d * 0.01f) / (d * 0.01f) * s, 20.0f);
+    const float near_cap = (screen.dof_near_limit > 0.0f) ? std::min(screen.dof_near_limit, 20.0f) : 20.0f;
+    const float near_limit = std::min((d - d * 0.01f) / (d * 0.01f) * s, near_cap);
     const float near_scale = s / near_limit < 1.0f ? s / near_limit : 1.0f;
     const uint32_t scene = current == 0 ? gpu::kImgLdrA : gpu::kImgLdrB;
     auto rt = [](const RenderTarget& t) {
@@ -547,8 +588,9 @@ bool SceneRenderer::RecordMotionBlur(gpu::CommandList& cmd, const ScreenSettings
                                                       : shutter * static_cast<float>(1.0 / span);
     const float mb_strength = std::clamp(graphics.motion_blur_strength, 0, 100) * 0.01f;
     if (mb_strength <= 0.001f) return false;
-    const float scale = ratio * 0.5f * mb_strength;
-    const float limit = (street ? std::min(1.0f, static_cast<float>(span) * 30.0f) : std::min(1.0f, original_frames)) * mb_strength;
+    const float concept_mb_boost = screen.concept_mode ? (1.0f + 1.25f * std::clamp(screen.concept_softness, 0.0f, 1.5f)) : 1.0f;
+    const float scale = ratio * 0.5f * mb_strength * concept_mb_boost;
+    const float limit = (street ? std::min(1.0f, static_cast<float>(span) * 30.0f) : std::min(1.0f, original_frames)) * mb_strength * concept_mb_boost;
     const float object_stretch = street ? 1.0f : std::max(1.0f, blur_span_ / std::max(motion_step_, 1.0e-4f));
     if (static const bool trace = std::getenv("PT_TRACE_MOTION_BLUR") != nullptr; trace) {
         static uint32_t traced = 0;

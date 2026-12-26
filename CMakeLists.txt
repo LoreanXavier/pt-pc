@@ -40,7 +40,7 @@ list(FILTER PT_ENGINE_SOURCES EXCLUDE REGEX "src/engine/render/d3d12/backend/")
 # This build's version: raised here for each release. tools/ci/release.py --version sets it through the environment at build
 # time (cmake/version.cmake); PT_VERSION_OVERRIDE sets it for one build folder.
 set(PT_VERSION_OVERRIDE "" CACHE STRING "Version for this build folder instead of the one in CMakeLists.txt")
-set(PT_VERSION "1.1.3")
+set(PT_VERSION "1.1.4")
 if(PT_VERSION_OVERRIDE)
   set(PT_VERSION "${PT_VERSION_OVERRIDE}")
 endif()
@@ -575,6 +575,17 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/assets/survival")
   add_dependencies(pt pt_survival_models)
   add_dependencies(pt_release pt_survival_models)
 endif()
+# The loop browser's pictures (docs/gameplay.md, loop browser)
+add_custom_target(pt_loop_previews ALL COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/loop-previews" "$<TARGET_FILE_DIR:pt>/loop-previews")
+add_dependencies(pt pt_loop_previews)
+add_dependencies(pt_release pt_loop_previews)
+
+# The concept film's loop at the end of Game+: its script and everything it draws and plays (made by tools/concept_content.py)
+if(EXISTS "${CMAKE_SOURCE_DIR}/assets/concept")
+  add_custom_target(pt_concept_scripts ALL COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/concept" "$<TARGET_FILE_DIR:pt>/concept")
+  add_dependencies(pt pt_concept_scripts)
+  add_dependencies(pt_release pt_concept_scripts)
+endif()
 # The port's data pack beside the game (src/engine/fs/data_pack.h): the bonus scene's files of assets/lisa_date packed by
 # tools/make_data_pack.py whenever one of them changes, or a tree without that folder takes the pack it ships (assets/extras.pak).
 # No loose copy of the folder goes beside the game; the one older builds left there is removed.
@@ -708,6 +719,12 @@ target_link_libraries(pt_pipeline_cache_store_test PRIVATE pt_engine)
 
 add_executable(pt_survival_logic_test tests/survival_logic_test.cpp)
 target_link_libraries(pt_survival_logic_test PRIVATE pt_engine)
+
+add_executable(pt_concept_loop_test tests/concept_loop_test.cpp)
+target_link_libraries(pt_concept_loop_test PRIVATE pt_engine)
+if(TARGET pt_gpu_d3d12)
+  target_link_libraries(pt_concept_loop_test PRIVATE pt_gpu_d3d12)
+endif()
 
 add_executable(pt_key_rebind_test tests/key_rebind_test.cpp)
 target_link_libraries(pt_key_rebind_test PRIVATE pt_engine)

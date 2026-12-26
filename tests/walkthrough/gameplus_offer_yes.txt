@@ -1,0 +1,9 @@
+sktap Return
+swait 90
+sexpect menu 0
+sstep 15
+swait 30
+sshot {shots}/house.png
+sexpect gameplustier 1
+slog
+squit

@@ -1,0 +1,4 @@
+sstep 28
+swait 300
+sexpect night 0
+slog

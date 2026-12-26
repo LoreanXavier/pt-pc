@@ -9,7 +9,7 @@ namespace pt::game {
 namespace {
 
 constexpr const char* kFloorNames[] = {"f000", "f010", "f005", "f020", "f030", "f040", "f060", "f050",
-                                       "f070", "f080", "f090", "f100", "f110", "f120", "f160", "ending"};
+                                       "f070", "f080", "f090", "f100", "f110", "f120", "f160", "ending", "concept"};
 
 constexpr uint32_t kRandomSfx[] = {0x52681170, 0x84541725, 0x5EDD03D2, 0xABE1690F, 0x9D850999, 0x4B98D114, 0xF028C99A, 0x688DB123};
 
@@ -28,6 +28,7 @@ constexpr FloorSetup kFloorSetups[] = {
     {"f030", 0, 1, 0, 1, true, 4},      {"f040", 0, 1, 0, 1, true, 5},    {"f050", 2, 1, 0, 1, true, 6},    {"f060", 0, 1, 0, 1, true, 7},
     {"f070", 0, 1, 0, 1, false, 8},     {"f080", 0, 0, 1, 1, false, 9},   {"f090", 1, 0, 1, 1, true, 10},   {"f100", 0, 1, 0, 1, true, 11},
     {"f110", 0, 1, 0, 1, true, 12},     {"f120", 0, 1, 0, 1, true, 13},   {"f160", 1, 1, 0, 1, true, 14},   {"ending", 0, 0, 0, 0, false, -1},
+    {"concept", 0, 0, 0, 0, false, -1},
 };
 
 }
@@ -126,7 +127,9 @@ void FloorLevel::NextFloor() {
         ++loop_count_;
     }
     LogInfo("floor: NextFloor {} -> {} (loop {})", current, CurrentFloorName(), loop_count_);
-    if (current != "ending" && CurrentFloorName() == "ending") game_.OpenNightExit();
+    if (current != "ending" && CurrentFloorName() == "ending") {
+        if (!game_.OpenConceptExit()) game_.OpenNightExit();
+    }
     if (ModLua* mods = game_.ModScripts()) {
         mods->FloorEnter(CurrentFloorName(), loop_count_);
     }

@@ -1,0 +1,28 @@
+sui menukey down
+swait 30
+sexpect pcrow pc_update_no
+sshot {shots}/gameplus_question_no.png
+sktap Return
+swait 90
+sexpect menu 0
+sstep 15
+swait 30
+sexpect gameplustier 0
+sloop 17
+sstep 31
+swait 160
+sktap Escape
+swait 90
+sktap H
+swait 10
+sktap Return
+swait 120
+sexpect pcrow pc_game_plus_yes
+sktap Escape
+swait 90
+sexpect menu 0
+sstep 15
+swait 30
+sexpect gameplustier 0
+slog
+squit

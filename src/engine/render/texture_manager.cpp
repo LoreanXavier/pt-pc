@@ -22,7 +22,7 @@ namespace pt {
 namespace {
 
 bool ModImageLevels(const std::vector<uint8_t>& png, bool srgb, std::vector<std::vector<uint8_t>>& levels, uint32_t& width,
-                    uint32_t& height, std::string& error) {
+                    uint32_t& height, std::string& error, bool preserve_alpha_coverage = false, float alpha_ref = 0.45f) {
     int w = 0, h = 0, channels = 0;
     stbi_uc* pixels = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &channels, 4);
     if (!pixels) {
@@ -44,26 +44,95 @@ bool ModImageLevels(const std::vector<uint8_t>& png, bool srgb, std::vector<std:
         const float f = i / 255.0f;
         to_linear[i] = srgb ? (f <= 0.04045f ? f / 12.92f : std::pow((f + 0.055f) / 1.055f, 2.4f)) : f;
     }
+    double target_cov = 0.0;
+    std::vector<float> unscaled_alpha;
+    if (preserve_alpha_coverage) {
+        const size_t n0 = size_t(width) * height;
+        unscaled_alpha.resize(n0);
+        size_t pass = 0;
+        const std::vector<uint8_t>& base = levels[0];
+        for (size_t i = 0; i < n0; ++i) {
+            const float a = base[i * 4 + 3] / 255.0f;
+            unscaled_alpha[i] = a;
+            if (a >= alpha_ref) ++pass;
+        }
+        target_cov = n0 > 0 ? static_cast<double>(pass) / static_cast<double>(n0) : 0.0;
+    }
     uint32_t lw = width, lh = height;
     while (lw > 1 || lh > 1) {
         const uint32_t nw = std::max(1u, lw / 2), nh = std::max(1u, lh / 2);
         const std::vector<uint8_t>& above = levels.back();
         std::vector<uint8_t> next(size_t(nw) * nh * 4);
-        for (uint32_t y = 0; y < nh; ++y) {
-            for (uint32_t x = 0; x < nw; ++x) {
-                for (uint32_t c = 0; c < 4; ++c) {
-                    float sum = 0.0f;
+        if (preserve_alpha_coverage) {
+            const size_t n_cur = size_t(nw) * nh;
+            std::vector<float> next_alpha(n_cur, 0.0f);
+            for (uint32_t y = 0; y < nh; ++y) {
+                for (uint32_t x = 0; x < nw; ++x) {
+                    float w_sum = 0.0f;
+                    float rgb_w[3] = {0.0f, 0.0f, 0.0f};
+                    float rgb_plain[3] = {0.0f, 0.0f, 0.0f};
+                    float a_sum = 0.0f;
                     for (uint32_t dy = 0; dy < 2; ++dy) {
                         for (uint32_t dx = 0; dx < 2; ++dx) {
-                            const uint8_t v = above[(size_t(std::min(y * 2 + dy, lh - 1)) * lw + std::min(x * 2 + dx, lw - 1)) * 4 + c];
-                            sum += c < 3 ? to_linear[v] : v / 255.0f;
+                            const size_t p_idx = size_t(std::min(y * 2 + dy, lh - 1)) * lw + std::min(x * 2 + dx, lw - 1);
+                            const float a = unscaled_alpha[p_idx];
+                            a_sum += a;
+                            for (uint32_t c = 0; c < 3; ++c) {
+                                const float v = to_linear[above[p_idx * 4 + c]];
+                                rgb_plain[c] += v;
+                                rgb_w[c] += v * a;
+                            }
+                            w_sum += a;
                         }
                     }
-                    float f = sum * 0.25f;
-                    if (srgb && c < 3) {
-                        f = f <= 0.0031308f ? f * 12.92f : 1.055f * std::pow(f, 1.0f / 2.4f) - 0.055f;
+                    const size_t dst = (size_t(y) * nw + x) * 4;
+                    for (uint32_t c = 0; c < 3; ++c) {
+                        float f = w_sum > 1e-4f ? (rgb_w[c] / w_sum) : (rgb_plain[c] * 0.25f);
+                        if (srgb) {
+                            f = f <= 0.0031308f ? f * 12.92f : 1.055f * std::pow(f, 1.0f / 2.4f) - 0.055f;
+                        }
+                        next[dst + c] = static_cast<uint8_t>(std::clamp(std::lround(f * 255.0f), 0l, 255l));
                     }
-                    next[(size_t(y) * nw + x) * 4 + c] = static_cast<uint8_t>(std::clamp(std::lround(f * 255.0f), 0l, 255l));
+                    next_alpha[size_t(y) * nw + x] = a_sum * 0.25f;
+                }
+            }
+            float scale = 1.0f;
+            if (target_cov > 1e-5 && target_cov < 0.999 && n_cur >= 16) {
+                float lo = 0.5f, hi = 4.0f;
+                for (int iter = 0; iter < 10; ++iter) {
+                    const float mid = 0.5f * (lo + hi);
+                    size_t pass = 0;
+                    for (float a : next_alpha) {
+                        if (a * mid >= alpha_ref) ++pass;
+                    }
+                    const double cov = static_cast<double>(pass) / static_cast<double>(n_cur);
+                    if (cov < target_cov) lo = mid;
+                    else hi = mid;
+                }
+                scale = 0.5f * (lo + hi);
+            }
+            for (size_t i = 0; i < n_cur; ++i) {
+                const float a_out = std::clamp(next_alpha[i] * scale, 0.0f, 1.0f);
+                next[i * 4 + 3] = static_cast<uint8_t>(std::clamp(std::lround(a_out * 255.0f), 0l, 255l));
+            }
+            unscaled_alpha = std::move(next_alpha);
+        } else {
+            for (uint32_t y = 0; y < nh; ++y) {
+                for (uint32_t x = 0; x < nw; ++x) {
+                    for (uint32_t c = 0; c < 4; ++c) {
+                        float sum = 0.0f;
+                        for (uint32_t dy = 0; dy < 2; ++dy) {
+                            for (uint32_t dx = 0; dx < 2; ++dx) {
+                                const uint8_t v = above[(size_t(std::min(y * 2 + dy, lh - 1)) * lw + std::min(x * 2 + dx, lw - 1)) * 4 + c];
+                                sum += c < 3 ? to_linear[v] : v / 255.0f;
+                            }
+                        }
+                        float f = sum * 0.25f;
+                        if (srgb && c < 3) {
+                            f = f <= 0.0031308f ? f * 12.92f : 1.055f * std::pow(f, 1.0f / 2.4f) - 0.055f;
+                        }
+                        next[(size_t(y) * nw + x) * 4 + c] = static_cast<uint8_t>(std::clamp(std::lround(f * 255.0f), 0l, 255l));
+                    }
                 }
             }
         }
@@ -650,10 +719,11 @@ uint32_t TextureManager::LoadModImage(const QarArchive& qar, const std::string& 
     }
     const bool data_name = stem.ends_with("_nrm") || stem.ends_with("_srm") || stem.ends_with("_lin");
     const bool srgb = !raw && (has_original ? original.Srgb() : !data_name);
+    const bool alpha_cov = stem.ends_with("_acov");
     std::vector<std::vector<uint8_t>> levels;
     uint32_t width = 0, height = 0;
     std::string error;
-    if (!ModImageLevels(png, srgb, levels, width, height, error)) {
+    if (!ModImageLevels(png, srgb, levels, width, height, error, alpha_cov)) {
         LogWarn("mods: {}.png ignored: {}", stem, error);
         return kWhite;
     }
@@ -674,6 +744,7 @@ void TextureManager::PreloadModImages(const QarArchive& qar, std::span<const std
         std::string stem;
         std::vector<uint8_t> png;
         bool srgb = true;
+        bool alpha_cov = false;
         std::vector<std::vector<uint8_t>> levels;
         uint32_t width = 0;
         uint32_t height = 0;
@@ -696,13 +767,14 @@ void TextureManager::PreloadModImages(const QarArchive& qar, std::span<const std
         j.stem = stem;
         j.png = std::move(*png);
         j.srgb = has_original ? original.Srgb() : !data_name;
+        j.alpha_cov = stem.ends_with("_acov");
         jobs.push_back(std::move(j));
     }
     if (jobs.size() < 2) return;
     ParallelChunks(jobs.size(), jobs.size(), [&](size_t, size_t begin, size_t end) {
         for (size_t i = begin; i < end; ++i) {
             Job& j = jobs[i];
-            j.ok = ModImageLevels(j.png, j.srgb, j.levels, j.width, j.height, j.error);
+            j.ok = ModImageLevels(j.png, j.srgb, j.levels, j.width, j.height, j.error, j.alpha_cov);
         }
     });
     for (Job& j : jobs) {
@@ -719,6 +791,40 @@ void TextureManager::PreloadModImages(const QarArchive& qar, std::span<const std
             LogInfo("mods: texture {} from a {} x {} PNG", j.stem, j.width, j.height);
         }
     }
+}
+
+bool TextureManager::DecodeModImageAsync(const std::string& path, DecodedModImage& out) {
+    const std::string stem = FtexStem(path);
+    if (stem.empty()) return false;
+    auto png = mods::ReadOverride(stem + ".png");
+    if (!png) return false;
+    const bool data_name = stem.ends_with("_nrm") || stem.ends_with("_srm") || stem.ends_with("_lin");
+    out.key = stem;
+    out.stem = stem;
+    out.srgb = !data_name;
+    const bool alpha_cov = stem.ends_with("_acov");
+    std::string error;
+    if (!ModImageLevels(*png, out.srgb, out.levels, out.width, out.height, error, alpha_cov)) {
+        return false;
+    }
+    return true;
+}
+
+bool TextureManager::UploadDecodedModImage(const DecodedModImage& img) {
+    if (img.key.empty() || img.levels.empty()) return false;
+    if (by_name_.contains(img.key)) return true;
+    std::vector<TextureMip> mips;
+    mips.reserve(img.levels.size());
+    for (uint32_t level = 0; level < img.levels.size(); ++level) {
+        mips.push_back({std::max(1u, img.width >> level), std::max(1u, img.height >> level), img.levels[level]});
+    }
+    const uint32_t idx = Create(img.key, img.srgb ? gpu::Format::R8G8B8A8Srgb : gpu::Format::R8G8B8A8Unorm, mips);
+    return idx != kWhite;
+}
+
+bool TextureManager::HasTexture(const std::string& path) const {
+    const std::string stem = FtexStem(path);
+    return !stem.empty() && by_name_.contains(stem);
 }
 
 uint32_t TextureManager::LoadImageFile(const std::filesystem::path& path, const std::string& key) {
@@ -791,12 +897,13 @@ void TextureManager::FlushMaterials() {
     } else {
         auto* out = static_cast<MaterialGpu*>(material_buffer_.mapped);
         for (size_t i = 0; i < count; ++i) {
-            out[i] = materials_[i];
-            for (uint32_t* slot : {&out[i].albedo, &out[i].normal, &out[i].specular}) {
+            MaterialGpu material = materials_[i];
+            for (uint32_t* slot : {&material.albedo, &material.normal, &material.specular}) {
                 if (auto it = redirects_.find(*slot); it != redirects_.end()) {
                     *slot = it->second;
                 }
             }
+            out[i] = material;
         }
     }
     device_->FlushMapped(material_buffer_, 0, count * sizeof(MaterialGpu));

@@ -257,6 +257,7 @@ bool LoadAppSettings(const std::filesystem::path& path, AppSettings& out) {
             }
         }
         Read(v, "progress.game_finished", out.progress.game_finished);
+        if (!v.contains("game.game_plus") && out.progress.game_finished) out.game.game_plus = true;
         Read(v, "progress.night_unlocked", out.progress.night_unlocked);
         Read(v, "progress.survival_announced", out.progress.survival_announced);
         Read(v, "progress.archive", out.progress.archive);
@@ -446,8 +447,9 @@ bool SaveAppSettings(const std::filesystem::path& path, const AppSettings& s) {
          << "third_person = " << (s.camera.third_person ? 1 : 0) << "\n\n"
          << "[game]\n"
          << "; Game+, shown in the options after the first finished game: 1 plays the content the finishes unlocked, 0 plays the original\n"
-         << "; game (the finishes and the tier stay saved); a change applies from the next loop\n"
+         << "; game (the finishes and the tier stay saved; the default); a change applies from the next loop\n"
          << "game_plus = " << (s.game.game_plus ? 1 : 0) << "\n"
+         << "; TGS 2014 Concept Movie extra loop at the end of New Game+ 3 (requires local concept content): 1 plays it, 0 skips straight to the ending\n"
          << "; the survival night's furthest wave (Game+ tier 4)\n"
          << "survival_best_wave = " << s.game.survival_best_wave << "\n"
          << "; its difficulty: 0 easy (weaker, fewer enemies, more drops), 1 normal, 2 hard (stronger, more of them, fewer drops)\n"

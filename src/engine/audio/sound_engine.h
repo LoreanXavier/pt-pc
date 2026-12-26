@@ -31,6 +31,8 @@ using PlayingId = uint32_t;
 constexpr uint32_t kBlockFrames = 256;
 constexpr uint32_t kExternalSourceEvent = 0xAE3819F7u;
 constexpr uint32_t kMasterAudioBus = 3803692087u;
+constexpr uint32_t kWorldEvent = 0x35BC649Du;
+constexpr uint32_t kNearEvent = 0xF24E571Du;
 
 struct Ramp {
     float from = 0.0f;

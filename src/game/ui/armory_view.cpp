@@ -10,6 +10,7 @@
 #include "engine/render/texture_manager.h"
 #include "engine/ui/text_layout.h"
 #include "game/game.h"
+#include "game/survival/survival_finish.h"
 #include "game/survival/survival_profile.h"
 #include "game/survival/survival_skins.h"
 #include "game/ui/options_menu.h"
@@ -521,7 +522,7 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
 
     bool primary_can = false;
     std::string primary_label;
-    std::string stage_caption;
+    std::string stage_name, stage_note;
 
     if (is_torch) {
         const SurvivalTorchDef& cur_t = SurvivalTorch(data.selected_torch);
@@ -531,7 +532,8 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
         primary_label = cur_eq ? std::string(PcText("pc_armory_equipped", language))
                         : cur_owned ? std::string(PcText("pc_armory_equip", language))
                                     : std::format("{} (${})", PcText("pc_armory_buy", language), cur_t.price);
-        stage_caption = std::format("{}  /  {}", PcText("pc_armory_torch", language), PcText(cur_t.name_key, language));
+        stage_name = std::string(PcText(cur_t.name_key, language));
+        stage_note = std::string(PcText("pc_armory_torch", language));
 
         for (int i = 0; i < kSurvivalTorchCount; ++i) {
             const SurvivalTorchDef& td = SurvivalTorch(i);
@@ -579,7 +581,8 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
         primary_label = cur_eq ? std::string(PcText("pc_armory_equipped", language))
                         : cur_owned ? std::string(PcText("pc_armory_equip", language))
                                     : std::format("{} (${})", PcText("pc_armory_buy", language), price);
-        stage_caption = std::format("{}  /  {}", PcText(WeaponTabKey(data.weapon - 1), language), PcText(AnimNameKey(sel_a), language));
+        stage_name = std::string(PcText(AnimNameKey(sel_a), language));
+        stage_note = std::string(PcText(WeaponTabKey(data.weapon - 1), language));
 
         for (int i = 0; i < 5; ++i) {
             const float y0 = kAnimListY0 + static_cast<float>(i) * (kAnimCardH + kAnimCardGap);
@@ -643,6 +646,7 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
         if (sel_idx < scroll_) scroll_ = sel_idx;
         if (sel_idx >= scroll_ + kVisibleSkinCards) scroll_ = sel_idx - kVisibleSkinCards + 1;
 
+        bool swatch_made = false;
         for (int slot = 0; slot < kVisibleSkinCards && scroll_ + slot < count; ++slot) {
             const int list_i = scroll_ + slot;
             const int skin_id = data.filtered_skins[static_cast<size_t>(list_i)];
@@ -663,13 +667,18 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
             DrawPtHairline(batch, canvas, kPanelX0, row_x1, y1 + 1.5f, 0.08f);
 
             const float sx0 = kPanelX0 + 8.0f;
-            const float sy0 = y0 + 12.0f;
-            const float sx1 = sx0 + 30.0f;
-            const float sy1 = y1 - 12.0f;
-            const float sym = 0.5f * (sy0 + sy1);
-            const glm::vec3 acc_col = sk.rarity == SkinRarity::Mythic ? MythicLiveColor(sk.id, pulse_) : sk.accent;
-            DrawSolid(batch, canvas, sx0, sy0, sx1, sym, {sk.metal_a.r, sk.metal_a.g, sk.metal_a.b, 1.0f});
-            DrawSolid(batch, canvas, sx0, sym, sx1, sy1, {acc_col.r, acc_col.g, acc_col.b, 1.0f});
+            const float sy0 = y0 + 8.0f;
+            const float sx1 = sx0 + 66.0f;
+            const float sy1 = y1 - 8.0f;
+            uint32_t& swatch = swatches_[static_cast<size_t>(skin_id)];
+            if (!swatch && !swatch_made) {
+                swatch_made = true;
+                swatch = assets.MakeTexture(std::format("survival_swatch_{}", skin_id), kSwatchWidth, kSwatchHeight, FinishSwatch(skin_id));
+            }
+            if (swatch) {
+                batch.Quad(canvas.ToTarget({sx0, sy0}), canvas.ToTarget({sx1, sy1}), {0.0f, 0.0f}, {1.0f, 1.0f}, glm::vec4(1.0f),
+                           ui::UiDrawParams::Plain(swatch), ui::UiShade::Material, ui::UiBlend::Alpha);
+            }
             DrawOutline(batch, canvas, sx0, sy0, sx1, sy1, 1.0f, {1.0f, 1.0f, 1.0f, sel ? 0.55f : 0.22f});
 
             text_box(sk.name, 15.5f, sx1 + 12.0f, y0 + 6.0f, row_x1 - 104.0f, y0 + 29.0f, ui::TextAlign::Start,
@@ -724,8 +733,8 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
                         : cur_own ? std::string(PcText("pc_armory_equip", language))
                         : cur_sk.price > 0 ? std::format("{} (${})", PcText("pc_armory_buy", language), cur_sk.price)
                                            : std::string(PcText("pc_armory_locked", language));
-        stage_caption = std::format("{}  /  {}  /  {}", PcText(WeaponTabKey(data.weapon - 1), language), cur_sk.name,
-                                    PcText(ReloadStyleKey(cur_sk.reload), language));
+        stage_name = cur_sk.name;
+        stage_note = std::format("{}  /  {}", PcText(WeaponTabKey(data.weapon - 1), language), PcText(ReloadStyleKey(cur_sk.reload), language));
     }
 
     DrawPtHairline(batch, canvas, kPanelX0, kPanelX1, kActionY0 - 10.0f, 0.18f);
@@ -747,11 +756,12 @@ void ArmoryView::Draw(ui::UiBatch& batch, const UiCanvas& canvas, UiAssets& asse
                  enabled ? glm::vec4(1.0f, 1.0f, 1.0f, hov ? 1.0f : 0.90f) : glm::vec4(0.62f, 0.64f, 0.68f, 0.46f));
     }
 
-    text_box(stage_caption, 15.0f, kStageX0 + 10.0f, 608.0f, kStageX1, 638.0f, ui::TextAlign::End, {0.94f, 0.95f, 0.97f, 0.84f});
+    text_box(stage_name, 23.0f, kStageX0 + 10.0f, 592.0f, kStageX1, 624.0f, ui::TextAlign::End, {0.96f, 0.97f, 0.98f, 0.96f});
+    text_box(stage_note, 13.5f, kStageX0 + 10.0f, 624.0f, kStageX1, 646.0f, ui::TextAlign::End, {0.82f, 0.84f, 0.88f, 0.80f});
     if (data.playing_reload && !is_torch) {
         const float glow = 0.55f + 0.45f * std::sin(pulse_ * 6.0f);
         const std::string live = std::format("{}...", PcText(ReloadStyleKey(static_cast<ReloadStyle>(std::clamp(data.playing_style, 0, 3))), language));
-        text_box(live, 13.5f, kStageX0 + 10.0f, 582.0f, kStageX1, 606.0f, ui::TextAlign::End, {1.0f, 1.0f, 1.0f, 0.86f * glow});
+        text_box(live, 13.5f, kStageX0 + 10.0f, 568.0f, kStageX1, 592.0f, ui::TextAlign::End, {1.0f, 1.0f, 1.0f, 0.86f * glow});
     }
 
     const std::string hint = is_torch

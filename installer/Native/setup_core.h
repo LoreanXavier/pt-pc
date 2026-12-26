@@ -1162,8 +1162,8 @@ inline InstallOutcome RunInstall(const fs::path& input, fs::path destination, bo
         ProbeWritableDirectory(destination, steps.unique_id, "existing installation folder");
         EnsureDataDirectory(destination, steps.unique_id, steps.check_parents);
     }
-    if (fs::space(parent).available < (need_archives ? 3ull : 1ull) * 1024 * 1024 * 1024)
-        throw std::runtime_error(need_archives ? "At least 3 GB free space is required." : "At least 1 GB free space is required.");
+    if (fs::space(parent).available < (need_archives ? 4ull : 2ull) * 1024 * 1024 * 1024)
+        throw std::runtime_error(need_archives ? "At least 4 GB free space is required." : "At least 2 GB free space is required.");
     const fs::path staging = parent / ((update ? ".pt-update-" : ".pt-install-") + steps.unique_id);
     const fs::path backup = parent / (".pt-update-old-" + steps.unique_id);
     if (!fs::create_directory(staging)) throw std::runtime_error("Could not create staging directory.");

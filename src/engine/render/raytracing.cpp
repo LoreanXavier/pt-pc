@@ -200,18 +200,30 @@ void VkRayTracing::Shutdown() {
 }
 
 void VkRayTracing::Forget(const GpuMesh& mesh) {
-    auto it = static_.find(&mesh);
-    if (it == static_.end()) {
-        return;
-    }
-    vkDeviceWaitIdle(device_);
-    for (Blas& b : it->second) {
-        if (b.handle) {
-            vkDestroyAccelerationStructureKHR(device_, b.handle, nullptr);
+    const GpuMesh* ptr = &mesh;
+    ForgetBatch(std::span<const GpuMesh* const>(&ptr, 1), false);
+}
+
+void VkRayTracing::ForgetBatch(std::span<const GpuMesh* const> meshes, bool already_idle) {
+    bool waited = already_idle;
+    for (const GpuMesh* mesh : meshes) {
+        if (!mesh) continue;
+        auto it = static_.find(mesh);
+        if (it == static_.end()) {
+            continue;
         }
-        ctx_->DestroyBuffer(b.buffer);
+        if (!waited) {
+            vkDeviceWaitIdle(device_);
+            waited = true;
+        }
+        for (Blas& b : it->second) {
+            if (b.handle) {
+                vkDestroyAccelerationStructureKHR(device_, b.handle, nullptr);
+            }
+            ctx_->DestroyBuffer(b.buffer);
+        }
+        static_.erase(it);
     }
-    static_.erase(it);
 }
 
 bool VkRayTracing::EnsureBuffer(Slot& slot, vk::Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage, bool host_visible) {
@@ -485,7 +497,7 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
     std::vector<VkDeviceAddress> blas(casters.size(), 0);
     for (size_t i = 0; i < casters.size(); ++i) {
         const RtCaster& c = casters[i];
-        if (c.skin_base == gpu::kInvalid) {
+        if (c.skin_base == gpu::kInvalid && !c.dynamic_vertices) {
             if (const Blas* b = StaticBlas(*c.mesh, c.submesh, jobs)) {
                 blas[i] = b->address;
             }
@@ -535,12 +547,14 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
     }
     stats_.skinned_instances = 0;
     stats_.skinned_vertices = 0;
+    bool skinned_ready = false;
+    VkDeviceAddress positions = 0;
     if (!groups.empty() &&
         EnsureBuffer(slot, slot.positions, positions_size,
                      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                      false)) {
-        const VkDeviceAddress positions = Address(slot.positions);
+        positions = Address(slot.positions);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, skin_);
         for (const SkinGroup& g : groups) {
             SkinPush push;
@@ -554,6 +568,9 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
         }
         MemoryBarrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                       VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        skinned_ready = true;
+    }
+    {
         struct Pending {
             size_t caster = 0;
             BuildJob job;
@@ -562,12 +579,15 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
         };
         std::vector<Pending> pending;
         VkDeviceSize storage = 0;
+        std::unordered_map<const SubMesh*, size_t> posed;
+        std::vector<std::pair<size_t, size_t>> copies;
         for (size_t i = 0; i < casters.size(); ++i) {
-            if (group_of[i] < 0) {
+            const RtCaster& c = casters[i];
+            const bool is_skinned = group_of[i] >= 0 && skinned_ready;
+            const bool is_dyn_vb = c.skin_base == gpu::kInvalid && c.dynamic_vertices;
+            if (!is_skinned && !is_dyn_vb) {
                 continue;
             }
-            const RtCaster& c = casters[i];
-            const SkinGroup& g = groups[group_of[i]];
             const SubMesh& sub = c.mesh->submeshes[c.submesh];
             uint32_t primitives = sub.index_count / 3;
             if (primitives == 0 || sub.vertex_offset < 0) {
@@ -575,7 +595,21 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
             }
             Pending p;
             p.caster = i;
-            p.job.geometry = Triangles(positions + g.offset, 12, g.count, Address(c.mesh->indices));
+            if (is_skinned) {
+                const SkinGroup& g = groups[group_of[i]];
+                p.job.geometry = Triangles(positions + g.offset, 12, g.count, Address(c.mesh->indices));
+            } else {
+                const uint32_t vcount = static_cast<uint32_t>(c.mesh->vertices.size / sizeof(Vertex));
+                if (vcount == 0) {
+                    continue;
+                }
+                if (const auto [it, first] = posed.try_emplace(&sub, i); !first) {
+                    copies.emplace_back(i, it->second);
+                    continue;
+                }
+                p.job.geometry = Triangles(Address(c.mesh->vertices), sizeof(Vertex), vcount, Address(c.mesh->indices));
+                stats_.skinned_vertices += vcount;
+            }
             p.job.range = {primitives, sub.first_index * static_cast<uint32_t>(sizeof(uint32_t)), static_cast<uint32_t>(sub.vertex_offset), 0};
             p.job.info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
             p.job.info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
@@ -599,7 +633,7 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
                 create.size = p.size;
                 create.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
                 VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
-                if (!vk::Check(vkCreateAccelerationStructureKHR(device_, &create, nullptr, &handle), "vkCreateAccelerationStructureKHR (skinned)")) {
+                if (!vk::Check(vkCreateAccelerationStructureKHR(device_, &create, nullptr, &handle), "vkCreateAccelerationStructureKHR (dynamic)")) {
                     continue;
                 }
                 slot.dynamic.push_back(handle);
@@ -610,6 +644,7 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
                 jobs.push_back(p.job);
                 ++stats_.skinned_instances;
             }
+            for (const auto& [copy, original] : copies) blas[copy] = blas[original];
         }
     }
 
@@ -658,7 +693,7 @@ bool VkRayTracing::Build(gpu::CommandList& list, uint32_t slot_index, std::span<
 
     if (!jobs.empty() && !RunJobs(cmd, slot, jobs)) {
         for (size_t i = 0; i < casters.size(); ++i) {
-            if (casters[i].skin_base != gpu::kInvalid) blas[i] = 0;
+            if (casters[i].skin_base != gpu::kInvalid || casters[i].dynamic_vertices) blas[i] = 0;
         }
         effects_blas = 0;
         stats_.effect_triangles = 0;

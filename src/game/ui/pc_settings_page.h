@@ -36,14 +36,13 @@ public:
     static constexpr int kMaxRows = 40;
     static constexpr int kMaxSections = 6;
 
-    void Build(ui::UifModel& model, int icon_atlas, int icon_glow);
+    void Build(ui::UifModel& model);
     uint16_t Root() const { return root_; }
-    uint16_t BackIcon() const { return back_icon_; }
-    uint16_t BackGlow() const { return back_glow_; }
     uint16_t Help() const { return help_; }
     uint16_t NavigationText() const { return navigation_text_; }
     uint16_t TabPrevText() const { return tab_prev_text_; }
     uint16_t TabNextText() const { return tab_next_text_; }
+    uint16_t BackText() const { return back_text_; }
     uint16_t DonateText() const { return donate_text_; }
     uint16_t UpdateText() const { return footer_text_; }
     bool Tabbed() const { return source_ && source_->TabCount() > 0; }
@@ -173,11 +172,20 @@ private:
 
     bool UpdateDialogOpen() const { return confirming_ && update_dialog_ && footer_.has_value(); }
     bool UpdateAt(glm::vec2 units) const;
+    enum class Footer { None, Back, Hint, Update, Donate };
+    Footer FooterAt(glm::vec2 units) const;
+    Footer FooterLit() const;
+    bool HintAt(glm::vec2 units) const;
+    float FlashAlpha(float frame) const;
+    Footer footer_hover_ = Footer::None;
+    float footer_flash_ = 1000.0f;
+    uint16_t footer_bar_ = 0;
+    mutable glm::vec4 back_rect_{0.0f};
+    mutable glm::vec4 hint_rect_{0.0f};
     void OpenUpdateDialog(Game& game);
     std::optional<PcSettingRow> footer_;
     uint16_t footer_text_ = 0;
     bool update_dialog_ = false;
-    mutable bool update_hover_ = false;
     mutable glm::vec4 update_rect_{0.0f};
     mutable std::string update_latch_text_;
     mutable float update_latched_ = 0.0f;
@@ -204,7 +212,6 @@ private:
     int cursor_sounds_ = 0;
     mutable glm::vec4 donate_rect_{0.0f};
     float donate_width_ = 24.0f;
-    mutable bool donate_hover_ = false;
     float header_gap_ = 5.0f;
     const UifView* measure_view_ = nullptr;
     int measure_language_ = -1;
@@ -233,8 +240,6 @@ private:
     uint16_t root_ = 0;
     uint16_t title_ = 0;
     uint16_t help_ = 0;
-    uint16_t back_icon_ = 0;
-    uint16_t back_glow_ = 0;
     uint16_t back_text_ = 0;
     uint16_t quit_text_ = 0;
     uint16_t navigation_text_ = 0;

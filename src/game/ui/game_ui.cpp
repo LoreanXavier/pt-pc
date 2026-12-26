@@ -128,11 +128,15 @@ bool GameUi::ScriptCommand(Game& game, std::string_view op, std::string_view tex
         }
     } else if (op == "pcset") {
         if (!ui || !ui->menu_.PcPageForScript().SetValue(text, static_cast<int>(arg(0)))) {
-            LogWarn("input script: sui pcset {} found no PC settings row", text);
+            const auto* row = ui ? ui->menu_.PcPageForScript().FindRow(text) : nullptr;
+            if (row && !row->focusable) LogInfo("input script: sui pcset {} locked by scene", text);
+            else LogWarn("input script: sui pcset {} found no PC settings row", text);
         }
     } else if (op == "pcfocus") {
         if (!ui || !ui->menu_.PcPageForScript().Focus(text)) {
-            LogWarn("input script: sui pcfocus {} found no PC settings row", text);
+            const auto* row = ui ? ui->menu_.PcPageForScript().FindRow(text) : nullptr;
+            if (row && !row->focusable) LogInfo("input script: sui pcfocus {} locked by scene", text);
+            else LogWarn("input script: sui pcfocus {} found no PC settings row", text);
         }
     } else if (op == "menukey") {
         MenuInput input;
@@ -449,6 +453,14 @@ void GameUi::Update(Game& game, const InputState& input, float dt) {
     port_credits_time_ = game.PortCreditsActive() && game.Controller().Step() == 33 ? game.PortCreditsTime() : -1.0f;
     ending_skip_alpha_ = game.EndingSkipAlpha();
     ending_skip_progress_ = std::clamp(game.EndingSkipProgress(), 0.0f, 1.0f);
+    concept_active_ = game.ConceptActive();
+    if (concept_active_) {
+        concept_overlay_ = game.Concept()->Overlay();
+        concept_title_atlas_ = game.Concept()->TitleAtlasTexture();
+    } else {
+        concept_overlay_ = ConceptLoop::TitleOverlay{};
+        concept_title_atlas_ = 0;
+    }
     UpdateSupport(game, input, menu_input);
     UpdateSurvivalOffer(game, menu_input);
     if (port_credits_time_ >= 0.0f && !menu_.IsOpen()) {
@@ -464,7 +476,7 @@ void GameUi::Update(Game& game, const InputState& input, float dt) {
         if (game.Controller().OptionMenuOpen()) {
             OpenMenu(game, true);
         } else if (port_credits_time_ >= 0.0f) {
-        } else if (game.StreetOfferPending()) {
+        } else if (game.StreetOfferPending() || game.GamePlusOfferPending()) {
             OpenMenu(game, false, OptionsMenu::Page::Pc);
         } else if (std::exchange(update_question_, false)) {
             OpenMenu(game, false, OptionsMenu::Page::Pc);
@@ -504,8 +516,9 @@ void GameUi::Update(Game& game, const InputState& input, float dt) {
             game.RequestOptionsSave();
         }
     }
-    if (menu_suspended_) {
+    if (menu_suspended_ || concept_active_) {
         save_io_seen_ = game.SaveIoCount();
+        save_icon_wait_ = 0.0f;
     }
     if (game.SaveIoCount() != save_io_seen_) {
         save_io_seen_ = game.SaveIoCount();
@@ -545,6 +558,7 @@ void GameUi::Update(Game& game, const InputState& input, float dt) {
         return !value || std::atoi(value) != 0;
     }();
     survival_hud_ = game.SurvivalActive() && survival_hud ? game.Survival()->Hud() : SurvivalHud{};
+    notice_hidden_ = paused || survival_hud_.dead;
     if (!game.SurvivalActive()) {
         survival_omen_seen_ = 0;
         survival_glitch_seen_ = 0;
@@ -878,6 +892,7 @@ GameUi::SubliminalStringDraw GameUi::SubliminalString() const {
     if (!ready_ || subliminal_.StringValue() <= 0.0f || image < 0 || image > SubliminalEffect::kPortImage) return {};
     const uint32_t texture = image == SubliminalEffect::kPortImage ? notice_texture_ : subliminal_textures_[image];
     if (!texture) return {};
+    if (image == SubliminalEffect::kPortImage && notice_hidden_) return {};
     if (image == SubliminalEffect::kPortImage && survival_hud_.notice_vision && survival_hud_.notice_age >= 3.0f && survival_hud_.notice_age < 5.0f) {
         return {};
     }
@@ -892,7 +907,7 @@ void GameUi::DrawSubliminal(ui::UiBatch& batch, bool string_pass) {
     if (string_pass) {
         if (!vr_hud_) return;
         const int image = subliminal_.Image();
-        if (subliminal_.StringValue() <= 0.0f || image < 0 || image > SubliminalEffect::kPortImage) {
+        if (subliminal_.StringValue() <= 0.0f || image < 0 || image > SubliminalEffect::kPortImage || (image == SubliminalEffect::kPortImage && notice_hidden_)) {
             return;
         }
         const uint32_t texture = image == SubliminalEffect::kPortImage ? notice_texture_ : subliminal_textures_[image];
@@ -922,11 +937,16 @@ float GameUi::LetterboxBar(glm::vec2 full, float aspect) {
 
 void GameUi::DrawLetterbox(ui::UiBatch& batch, glm::vec2 full, float aspect) {
     const float bar = LetterboxBar(full, aspect);
-    if (bar <= 0.0f) {
-        return;
-    }
     const ui::UiDrawParams black = ui::UiDrawParams::Plain(TextureManager::kWhite);
     const glm::vec4 color(0.0f, 0.0f, 0.0f, 1.0f);
+    if (bar <= 0.0f) {
+        const float side = std::round((full.x - full.y * aspect) * 0.5f);
+        if (aspect > 0.0f && side > 0.0f) {
+            batch.Quad({0.0f, 0.0f}, {side, full.y}, {0.0f, 0.0f}, {1.0f, 1.0f}, color, black, ui::UiShade::Solid, ui::UiBlend::Alpha);
+            batch.Quad({full.x - side, 0.0f}, full, {0.0f, 0.0f}, {1.0f, 1.0f}, color, black, ui::UiShade::Solid, ui::UiBlend::Alpha);
+        }
+        return;
+    }
     batch.Quad({0.0f, 0.0f}, {full.x, bar}, {0.0f, 0.0f}, {1.0f, 1.0f}, color, black, ui::UiShade::Solid, ui::UiBlend::Alpha);
     batch.Quad({0.0f, full.y - bar}, full, {0.0f, 0.0f}, {1.0f, 1.0f}, color, black, ui::UiShade::Solid, ui::UiBlend::Alpha);
 }
@@ -995,6 +1015,174 @@ void GameUi::DrawTheaterHint(ui::UiBatch& batch, const UiCanvas& canvas) {
     };
     line(theater_title_, {30.0f, 14.0f}, {UiCanvas::kWidth - 30.0f, 40.0f}, ui::TextAlign::Start);
     line(theater_hint_, {30.0f, UiCanvas::kHeight - 64.0f}, {UiCanvas::kWidth - 30.0f, UiCanvas::kHeight - 14.0f}, ui::TextAlign::Center);
+}
+
+void GameUi::DrawConceptOverlay(ui::UiBatch& batch, const UiCanvas& canvas) {
+    const float fi = concept_overlay_.title_frame;
+    if (fi >= 3021.0f) {
+        auto smoothstep = [](float e0, float e1, float x) {
+            const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+        const glm::vec2 full(static_cast<float>(batch.Extent().width), static_cast<float>(batch.Extent().height));
+        const float bg_black = smoothstep(3048.0f, 3106.0f, fi);
+        if (bg_black > 0.001f) {
+            batch.Quad(glm::vec2(0.0f), full, glm::vec2(0.0f), glm::vec2(1.0f), glm::vec4(0.0f, 0.0f, 0.0f, bg_black),
+                       ui::UiDrawParams::Plain(TextureManager::kWhite), ui::UiShade::Solid, ui::UiBlend::Alpha);
+        }
+        if (fi >= 3208.0f) {
+            return;
+        }
+        if (concept_title_atlas_ != 0) {
+            constexpr float kToCanvas = UiCanvas::kWidth / 1920.0f;
+            constexpr float kCenterX = 958.0f;
+            constexpr float kCenterY = 538.0f;
+            constexpr float kCellW = 80.0f;
+            constexpr float kCellH = 96.0f;
+            constexpr int kGlyphIdx[11] = {0, 1, 2, 3, 4, 5, 6, 1, 2, 2, 0};
+            constexpr float kBaseX150[11] = {
+                348.5f, 450.5f, 553.0f, 666.5f, 787.5f, 909.0f,
+                1131.5f, 1238.5f, 1340.5f, 1453.5f, 1567.5f
+            };
+            const float track_scale = 1.0f + (fi - 3150.0f) * 0.00086f;
+            const float master_alpha = std::clamp(concept_overlay_.alpha, 0.0f, 1.0f);
+            if (master_alpha <= 0.001f) {
+                return;
+            }
+            const ui::UiDrawParams params = ui::UiDrawParams::Plain(concept_title_atlas_);
+            constexpr float kEpsU = 0.5f / 560.0f;
+            constexpr float kEpsV = 0.5f / 192.0f;
+
+            auto draw_glyph = [&](int gidx, int row, float cx1080, float cy1080, float sx, float sy, float lum, float chroma_px) {
+                if (lum <= 0.002f) return;
+                const float u0 = static_cast<float>(gidx) / 7.0f + kEpsU;
+                const float u1 = static_cast<float>(gidx + 1) / 7.0f - kEpsU;
+                const float v0 = (row == 0 ? 0.0f : 0.5f) + kEpsV;
+                const float v1 = (row == 0 ? 0.5f : 1.0f) - kEpsV;
+                const float hw = 0.5f * kCellW * sx;
+                const float hh = 0.5f * kCellH * sy;
+                const float dx_norm = std::clamp((cx1080 - kCenterX) / 610.0f, -1.2f, 1.2f);
+                const float shift_r = -chroma_px * dx_norm;
+                const float shift_g = 0.0f;
+                const float shift_b = -chroma_px * 1.15f * dx_norm;
+                auto emit_ch = [&](float shift_x, const glm::vec3& rgb) {
+                    const glm::vec2 p0 = canvas.ToTarget(glm::vec2((cx1080 + shift_x - hw) * kToCanvas, (cy1080 - hh) * kToCanvas));
+                    const glm::vec2 p1 = canvas.ToTarget(glm::vec2((cx1080 + shift_x + hw) * kToCanvas, (cy1080 + hh) * kToCanvas));
+                    batch.Quad(p0, p1, glm::vec2(u0, v0), glm::vec2(u1, v1), glm::vec4(rgb, 1.0f),
+                               params, ui::UiShade::Material, ui::UiBlend::Additive);
+                };
+                emit_ch(shift_r, glm::vec3(lum * 0.99f, 0.0f, 0.0f));
+                emit_ch(shift_g, glm::vec3(0.0f, lum * 0.98f, 0.0f));
+                emit_ch(shift_b, glm::vec3(0.0f, 0.0f, lum * 1.00f));
+            };
+
+            const bool is_glitch = (fi >= 3205.5f && fi < 3208.0f);
+            if (is_glitch) {
+                constexpr float kLetGlitch[11] = {0.38f, 0.35f, 0.52f, 0.64f, 0.65f, 0.44f, 0.72f, 0.68f, 0.56f, 0.65f, 0.64f};
+                constexpr float kTaps[5] = {-11.0f, -5.5f, 0.0f, +5.5f, +11.0f};
+                constexpr float kWeights[5] = {0.14f, 0.22f, 0.28f, 0.22f, 0.14f};
+                for (int i = 0; i < 11; ++i) {
+                    const float cx = kCenterX + (kBaseX150[i] - kCenterX) * track_scale;
+                    const float base_l = kLetGlitch[i] * master_alpha;
+                    for (int t = 0; t < 5; ++t) {
+                        draw_glyph(kGlyphIdx[i], 1, cx + kTaps[t], kCenterY, 1.06f, 1.08f, base_l * kWeights[t], 2.4f);
+                    }
+                }
+                return;
+            }
+
+            if (fi < 3126.0f) {
+                const float env = smoothstep(3021.0f, 3098.0f, fi);
+                const float ghost_fade = 1.0f - smoothstep(3082.0f, 3125.0f, fi);
+                const float soft_mix = 1.0f - smoothstep(3068.0f, 3114.0f, fi);
+                const float inner_scale = track_scale * 0.922f;
+                for (int i = 0; i < 11; ++i) {
+                    const float dist_c = (static_cast<float>(i) - 5.0f) / 3.4f;
+                    const float center_w = 0.58f + 0.42f * std::exp(-dist_c * dist_c);
+                    const float cx_out = kCenterX + (kBaseX150[i] - kCenterX) * track_scale;
+                    const float lum_out = 1.04f * env * center_w * (1.0f - 0.18f * ghost_fade) * master_alpha;
+                    if (soft_mix > 0.01f) {
+                        draw_glyph(kGlyphIdx[i], 1, cx_out, kCenterY, 1.0f, 1.0f, lum_out * soft_mix, 1.7f);
+                    }
+                    if (soft_mix < 0.99f) {
+                        draw_glyph(kGlyphIdx[i], 0, cx_out, kCenterY, 1.0f, 1.0f, lum_out * (1.0f - soft_mix), 1.85f);
+                    }
+                    if (ghost_fade > 0.005f) {
+                        const float cx_in = kCenterX + (kBaseX150[i] - kCenterX) * inner_scale;
+                        const float lum_in = 0.56f * env * ghost_fade * center_w * master_alpha;
+                        if (soft_mix > 0.01f) {
+                            draw_glyph(kGlyphIdx[i], 1, cx_in, kCenterY, 1.0f, 1.0f, lum_in * soft_mix, 1.5f);
+                        }
+                        if (soft_mix < 0.99f) {
+                            draw_glyph(kGlyphIdx[i], 0, cx_in, kCenterY, 1.0f, 1.0f, lum_in * (1.0f - soft_mix), 1.5f);
+                        }
+                    }
+                }
+                return;
+            }
+
+            constexpr float kBell3126[11] = {0.56f, 0.65f, 0.77f, 0.88f, 0.94f, 0.96f, 0.96f, 0.90f, 0.81f, 0.69f, 0.63f};
+            constexpr float kPhi1[11] = {2.40f, 1.85f, 0.95f, 0.35f, -0.15f, -0.45f, 3.25f, 3.10f, 1.15f, 0.55f, 1.05f};
+            constexpr float kPhi2[11] = {0.70f, 1.90f, 3.10f, 0.40f, 1.55f, 2.25f, 4.30f, 5.10f, 2.60f, 1.20f, 3.80f};
+            const float dt_f = fi - 3126.0f;
+            const float bell_w = 1.0f - smoothstep(3126.0f, 3144.0f, fi);
+            for (int i = 0; i < 11; ++i) {
+                const float w1 = std::sin(dt_f * 0.085f + kPhi1[i]);
+                const float w2 = std::sin(dt_f * 0.210f + kPhi2[i]);
+                const float w3 = std::sin(dt_f * 0.470f + static_cast<float>(i) * 1.73f);
+                const float wave = 0.74f + 0.24f * w1 + 0.11f * w2 + 0.05f * w3;
+                const float lum = std::clamp(kBell3126[i] * bell_w + wave * (1.0f - bell_w), 0.34f, 0.98f) * master_alpha;
+                const float cx = kCenterX + (kBaseX150[i] - kCenterX) * track_scale;
+                draw_glyph(kGlyphIdx[i], 0, cx, kCenterY, 1.0f, 1.0f, lum, 1.85f);
+            }
+            return;
+        }
+    }
+
+    if (!concept_overlay_.line2.empty()) {
+        const glm::vec2 full(static_cast<float>(batch.Extent().width), static_cast<float>(batch.Extent().height));
+        batch.Quad(glm::vec2(0.0f), full, glm::vec2(0.0f), glm::vec2(1.0f), glm::vec4(0, 0, 0, 1),
+                   ui::UiDrawParams::Plain(TextureManager::kWhite), ui::UiShade::Solid, ui::UiBlend::Alpha);
+    }
+    if (concept_overlay_.alpha <= 0.001f || (concept_overlay_.line1.empty() && concept_overlay_.line2.empty())) {
+        return;
+    }
+    UiFont* font = assets_.Font(UiFontType::Movie, language_);
+    if (!font) {
+        font = assets_.Font(UiFontType::PcSystem, language_);
+    }
+    if (!font) {
+        return;
+    }
+    const float a = std::clamp(concept_overlay_.alpha, 0.0f, 1.0f);
+    const bool is_title = !concept_overlay_.line1.empty() && concept_overlay_.line2.empty();
+    auto draw_centered = [&](const std::string& text, float size_px, float y_center, float x_off, float alpha) {
+        if (text.empty() || alpha <= 0.001f) return;
+        ui::TextStyle style;
+        style.font = &font->font;
+        style.font_width = size_px;
+        style.font_height = size_px;
+        style.text_space = size_px * (is_title ? 0.14f : -0.245f);
+        style.line_space = size_px * 1.25f;
+        ui::TextLayout layout = ui::LayoutText(text, style, UiCanvas::kWidth * 0.90f);
+        const glm::vec2 lo(x_off, y_center - size_px);
+        const glm::vec2 hi(UiCanvas::kWidth + x_off, y_center + size_px);
+        ui::PlaceText(layout, lo, hi, ui::TextAlign::Center, ui::TextAlign::Center, ui::TextAlign::Center, true);
+        DrawText(batch, canvas, *font, layout, glm::vec4(0.95f, 0.96f, 0.97f, alpha), ui::UiBlend::Alpha, ui::UiShade::Text);
+    };
+    if (is_title) {
+        const float spread = concept_overlay_.ghost_spread * 28.0f;
+        if (spread > 0.5f) {
+            draw_centered(concept_overlay_.line1, 56.0f, UiCanvas::kHeight * 0.50f, -spread, a * 0.28f);
+            draw_centered(concept_overlay_.line1, 56.0f, UiCanvas::kHeight * 0.50f, +spread, a * 0.28f);
+            draw_centered(concept_overlay_.line1, 56.0f, UiCanvas::kHeight * 0.50f, -spread * 0.45f, a * 0.42f);
+            draw_centered(concept_overlay_.line1, 56.0f, UiCanvas::kHeight * 0.50f, +spread * 0.45f, a * 0.42f);
+        }
+        draw_centered(concept_overlay_.line1, 56.0f, UiCanvas::kHeight * 0.50f, 0.0f, a);
+    } else {
+        draw_centered(concept_overlay_.line1, 61.0f, UiCanvas::kHeight * 0.449f, 0.0f, a);
+        draw_centered(concept_overlay_.line2, 48.0f, UiCanvas::kHeight * 0.553f, 0.0f, a);
+    }
 }
 
 void GameUi::DrawEndingSkip(ui::UiBatch& batch, const UiCanvas& canvas) {
@@ -1718,39 +1906,33 @@ void GameUi::DrawSurvival(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 
         text(words(kNames[static_cast<size_t>(hud.weapon)], 0), {right, bottom - 74.0f}, 0.48f,
              glm::vec4(1.0f, 1.0f, 1.0f, 0.45f + 0.4f * hud.weapon_name_shown), ui::TextAlign::End);
         if (!hud.dead) {
-            constexpr float kGap = 16.0f;
-            constexpr float kSize = 1.15f;
+            constexpr float kSize = 1.05f, kPitch = 27.0f;
             const float shown = 0.6f + 0.4f * hud.weapon_name_shown;
-            const float row = bottom - (hud.flares > 0 || hud.pipe >= 0.0f ? 154.0f : 134.0f);
-            float total = 0.0f;
-            int count = 0;
-            for (size_t i = 0; i < hud.owned.size(); ++i) {
-                if (!hud.owned[i]) continue;
-                total += kWeaponPictures[i].width * kSize + (count ? kGap : 0.0f);
-                ++count;
-            }
-            float x = right - total;
-            const float row_left = x;
+            const int count = static_cast<int>(std::count(hud.owned.begin(), hud.owned.end(), true));
+            const float under = bottom - (hud.flares > 0 || hud.pipe >= 0.0f ? 148.0f : 124.0f);
+            float row = under - kPitch * static_cast<float>(count - 1);
+            const float top = row;
             for (size_t i = 0; i < hud.owned.size(); ++i) {
                 if (!hud.owned[i]) continue;
                 const WeaponPicture& picture = kWeaponPictures[i];
                 const bool in_hand = static_cast<size_t>(hud.weapon) == i;
-                const glm::vec4 ink(1.0f, 1.0f, 1.0f, (in_hand ? 0.95f : 0.38f) * shown);
+                const float x = right - 9.0f - picture.width * kSize;
+                const glm::vec4 ink(1.0f, 1.0f, 1.0f, (in_hand ? 0.95f : 0.36f) * shown);
                 for (int p = 0; p < picture.count; ++p) {
                     const WeaponPiece& piece = picture.pieces[p];
                     quad({x + piece.x[0] * kSize, row + piece.y[0] * kSize}, {x + piece.x[1] * kSize, row + piece.y[1] * kSize},
                          {x + piece.x[2] * kSize, row + piece.y[2] * kSize}, {x + piece.x[3] * kSize, row + piece.y[3] * kSize}, ink);
                 }
-                if (in_hand) rect({x, row + 26.0f}, {x + picture.width * kSize, row + 27.0f}, glm::vec4(1.0f, 1.0f, 1.0f, 0.8f * shown));
+                if (in_hand) rect({right - 1.5f, row}, {right, row + 20.0f * kSize}, glm::vec4(1.0f, 1.0f, 1.0f, 0.85f * shown));
                 if (prompts_.device == PromptDevice::Keyboard && count > 1) {
                     static constexpr const char* kSlotLabel[] = {"6", "1", "2", "3", "4", "5"};
-                    text(kSlotLabel[i], {x + picture.width * kSize * 0.5f, row + 29.0f}, 0.40f,
-                         glm::vec4(1.0f, 1.0f, 1.0f, (in_hand ? 0.85f : 0.40f) * shown), ui::TextAlign::Center);
+                    text(kSlotLabel[i], {x - 9.0f, row + 4.0f}, 0.46f, glm::vec4(1.0f, 1.0f, 1.0f, (in_hand ? 0.85f : 0.42f) * shown), ui::TextAlign::End);
                 }
-                x += picture.width * kSize + kGap;
+                row += kPitch;
             }
             if (UiFont* key_font = count > 1 ? assets_.Font(UiFontType::PcSystem, language_) : nullptr) {
-                auto draw_prompt = [&](std::string_view token, float size, const glm::vec2& lo, const glm::vec2& hi, float alpha) {
+                float edge = right;
+                auto draw_prompt = [&](std::string_view token, float size, float alpha) {
                     const PromptLine prompt = ExpandPromptHint(token, prompts_);
                     ui::TextStyle key_style;
                     key_style.font = &key_font->font;
@@ -1758,22 +1940,14 @@ void GameUi::DrawSurvival(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 
                     key_style.inline_advances = PromptAdvances(assets_, prompt, prompts_, size);
                     key_style.inline_advance = key_style.inline_advances.empty() ? 0.0f : key_style.inline_advances.front();
                     ui::TextLayout key_layout = ui::LayoutText(prompt.text, key_style, 140.0f);
-                    ui::PlaceText(key_layout, lo, hi, ui::TextAlign::Center, ui::TextAlign::Center, ui::TextAlign::Center, true);
+                    const float left = edge - key_layout.width;
+                    ui::PlaceText(key_layout, {left, top - 31.0f}, {edge, top - 8.0f}, ui::TextAlign::Center, ui::TextAlign::Center, ui::TextAlign::Center, true);
                     DrawText(batch, canvas, *key_font, key_layout, glm::vec4(1.0f, 1.0f, 1.0f, alpha), ui::UiBlend::Alpha);
                     DrawPromptPictures(batch, canvas, assets_, *key_font, key_layout, prompt, prompts_, alpha);
+                    edge = left - 10.0f;
                 };
-                constexpr float kKey = 17.0f;
-                const PromptLine swap_prompt = ExpandPromptHint("{swap}", prompts_);
-                ui::TextStyle measure_style;
-                measure_style.font = &key_font->font;
-                measure_style.font_width = measure_style.font_height = kKey;
-                measure_style.inline_advances = PromptAdvances(assets_, swap_prompt, prompts_, kKey);
-                measure_style.inline_advance = measure_style.inline_advances.empty() ? 0.0f : measure_style.inline_advances.front();
-                const float swap_w = ui::LayoutText(swap_prompt.text, measure_style, 120.0f).width;
-                draw_prompt("{swap}", kKey, {row_left - 14.0f - swap_w, row}, {row_left - 14.0f, row + 23.0f}, 0.8f * shown);
-                if (prompts_.device != PromptDevice::Keyboard) {
-                    draw_prompt("{leftright}", 16.0f, {row_left, row + 29.0f}, {right, row + 47.0f}, 0.72f * shown);
-                }
+                draw_prompt("{swap}", 17.0f, 0.8f * shown);
+                if (prompts_.device != PromptDevice::Keyboard) draw_prompt("{leftright}", 16.0f, 0.72f * shown);
             }
         }
         if (hud.weapon == SurvivalWeapon::Flashlight) {
@@ -1840,7 +2014,7 @@ void GameUi::DrawSurvival(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 
         }
     }
 
-    const float sighted = crosshair_.behind_sights ? 0.0f : hud.first_person ? hud.aim : hud.sights;
+    const float sighted = crosshair_.behind_sights ? 0.0f : hud.first_person && !SurvivalLongGun(hud.weapon) ? hud.aim : hud.sights;
     if (!survival_free_view_ && sighted < 0.99f && hud.offer_count == 0) {
         const float t = std::tan(std::max(0.2f, hud.fov_y) * 0.5f);
         const float cone = std::clamp(std::tan(hud.spread) / t * 360.0f, 0.0f, 60.0f);
@@ -2105,7 +2279,6 @@ void GameUi::UpdateSurvivalOffer(Game& game, MenuInput& menu_input) {
 }
 
 void GameUi::UpdateSupport(Game& game, const InputState& input, MenuInput& menu_input) {
-    (void)game;
     Support place = Support::None;
     int focus = 0;
     const bool menu_shown = menu_.CurrentState() == OptionsMenu::State::Active || menu_.CurrentState() == OptionsMenu::State::SetIn;
@@ -2123,14 +2296,19 @@ void GameUi::UpdateSupport(Game& game, const InputState& input, MenuInput& menu_
         LogInfo("support: button {}", SupportPlace());
     }
     const bool pressed = std::exchange(support_script_press_, false) || input.support_pressed;
-    support_hover_ = false;
-    if (place == Support::None) return;
+    const bool hovered = std::exchange(support_hover_, false);
+    if (place == Support::None) {
+        menu_.SetSupportHover(std::nullopt);
+        return;
+    }
     bool clicked = false;
     if (menu_input.pointer_valid && support_rect_place_ == place && support_rect_.z > support_rect_.x) {
         const glm::vec2 px(UiCanvas::kWidth * 0.5f + menu_input.pointer.x * UiCanvas::kUnit, UiCanvas::kHeight * 0.5f - menu_input.pointer.y * UiCanvas::kUnit);
         support_hover_ = px.x >= support_rect_.x - 3.0f && px.x <= support_rect_.z + 3.0f && px.y >= support_rect_.y - 3.0f && px.y <= support_rect_.w + 3.0f;
         clicked = support_hover_ && menu_input.click;
+        if (support_hover_ && !hovered && game.Audio()) game.Audio()->PostEvent("Play_sys_cursor_01", nullptr);
     }
+    menu_.SetSupportHover(support_hover_ && place == Support::Menu ? std::optional(support_rect_) : std::nullopt);
     if (pressed || clicked) {
         support_request_ = std::string(SupportPlace());
         LogInfo("support: Support on Patreon used ({}, {})", SupportPlace(), clicked ? "click" : "key");
@@ -2258,7 +2436,7 @@ void GameUi::Record(gpu::CommandList& cmd, gpu::ImageViewHandle target, gpu::Ext
     if (lisa_vignette_ > 0.0f && !vr_hud_) {
         layers.push_back({kLisaVignettePriority, [&] { DrawLisaVignette(batch, full, lisa_vignette_); }});
     }
-    if (LetterboxBar(full, letterbox_) > 0.0f && !vr_hud_) {
+    if ((fixed_frame_ || LetterboxBar(full, letterbox_) > 0.0f) && !vr_hud_) {
         layers.push_back({kLetterboxPriority, [&] { DrawLetterbox(batch, full, letterbox_); }});
     }
     if (fade_.a > 0.0f && !vr_hud_) {
@@ -2318,7 +2496,7 @@ void GameUi::Record(gpu::CommandList& cmd, gpu::ImageViewHandle target, gpu::Ext
                               DrawText(batch, canvas, *font, layout, glm::vec4(1.0f, 1.0f, 1.0f, 0.75f), ui::UiBlend::Alpha);
                           }});
     }
-    if (save_icon_.Visible()) {
+    if (save_icon_.Visible() && !concept_active_) {
         layers.push_back({SaveIcon::kPriority, [&] { save_icon_.Draw(batch, canvas); }});
     }
     if (!save_dialog_text_.empty()) {
@@ -2326,6 +2504,10 @@ void GameUi::Record(gpu::CommandList& cmd, gpu::ImageViewHandle target, gpu::Ext
     }
     if (port_credits_time_ >= 0.0f && !menu_.IsOpen()) {
         layers.push_back({kPortCreditsPriority, [&] { DrawPortCredits(batch, canvas, full); }});
+    }
+    if ((concept_overlay_.alpha > 0.001f || !concept_overlay_.line2.empty() ||
+         concept_overlay_.title_frame >= 3021.0f) && !menu_.IsOpen()) {
+        layers.push_back({kEndingSkipPriority, [&] { DrawConceptOverlay(batch, canvas); }});
     }
     if (ending_skip_alpha_ > 0.0f && !vr_hud_) {
         layers.push_back({kEndingSkipPriority, [&] { DrawEndingSkip(batch, canvas); }});
@@ -2545,14 +2727,14 @@ void GameUi::DrawPhotoPanel(ui::UiBatch& batch, const UiCanvas& canvas, const Ph
             continue;
         }
         first = false;
-        text(kOptionHeaderText, glm::vec2(1.0f), row.label, kPhotoLabelX, kPhotoValueX - kPhotoArrow - 1.0f, y, ui::TextAlign::Start, tint(1.0f),
+        text(kOptionHeaderText, glm::vec2(1.0f), row.label, kPhotoLabelX, kPhotoValueX - kPhotoArrow - 1.0f, y, ui::TextAlign::Start, tint(row.locked ? 0.35f : 1.0f),
              true);
         if (row.selected) {
             mesh(kOptionBar, bar_group ? OwnScale(*bar_group) : glm::vec2(1.0f), glm::vec2(kPhotoValueX, y),
                  tint(menu_.SelectionFlash(view.flash_frame)));
         }
         text(kOptionEntryText, group_scale, row.value, kPhotoValueX - kPhotoArrow + 1.5f, kPhotoValueX + kPhotoArrow - 1.5f, y,
-             ui::TextAlign::Center, tint(row.selected ? 1.0f : 0.65f) * node_color(kOptionEntryText));
+             ui::TextAlign::Center, tint(row.locked ? 0.25f : row.selected ? 1.0f : 0.65f) * node_color(kOptionEntryText));
         if (row.adjustable) {
             for (const int delta : {-1, 1}) {
                 const bool available = delta < 0 ? row.can_decrease : row.can_increase;

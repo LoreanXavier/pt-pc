@@ -62,6 +62,27 @@ int main() {
     Game& game = context->game;
     {
         Source source;
+        source.rows = {Row(10, "first"), Row(11, "pc_house_sprint"), Row(12, "pc_photo_letterbox"), Row(20, "last")};
+        source.rows[1].LockForScene();
+        source.rows[2].LockForScene();
+        PcSettingsPage page;
+        page.Open(&source);
+        Check(!page.Focus("pc_house_sprint") && !page.SetValue("pc_photo_letterbox", 1), "scene rows reject focus and edits");
+        MenuInput dir;
+        dir.held_dirs = pt::kRawDown;
+        page.Update(game, dir, 1.0f / 30.0f);
+        Check(Is(page, 20), "down passes both imposed choices");
+        page.Update(game, {}, 1.0f / 30.0f);
+        dir.held_dirs = pt::kRawUp;
+        page.Update(game, dir, 1.0f / 30.0f);
+        Check(Is(page, 10), "up passes both imposed choices");
+        source.rows[1] = Row(11, "pc_house_sprint");
+        source.rows[2] = Row(12, "pc_photo_letterbox");
+        Tick(page);
+        Check(page.Focus("pc_house_sprint") && page.SetValue("pc_photo_letterbox", 1), "scene exit re-enables both rows");
+    }
+    {
+        Source source;
         PcSettingsPage page;
         page.Open(&source);
         Check(page.Focus("focused"), "focus existing setting");

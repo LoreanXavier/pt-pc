@@ -1,3 +1,4 @@
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -488,6 +489,698 @@ int ParameterReloadTables(lua_State* L) {
     return 0;
 }
 
+int StageSceneGetPlayerPos(lua_State* L) {
+    const glm::vec3 p = G(L).GetPlayer().Feet();
+    lua_pushnumber(L, p.x);
+    lua_pushnumber(L, p.y);
+    lua_pushnumber(L, p.z);
+    return 3;
+}
+
+int StageSceneNudgePlayer(lua_State* L) {
+    const float dx = static_cast<float>(luaL_optnumber(L, 1, 0.0));
+    const float dz = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+    Game& game = G(L);
+    const glm::vec3 moved = game.GetPlayer().FollowHead(game.Collision(), glm::vec3(dx, 0.0f, dz));
+    lua_pushnumber(L, moved.x);
+    lua_pushnumber(L, moved.z);
+    return 2;
+}
+
+int StageSceneGetPlayerLook(lua_State* L) {
+    const Camera cam = G(L).GetCamera();
+    const glm::vec3 f = cam.Forward();
+    lua_pushnumber(L, f.x);
+    lua_pushnumber(L, f.y);
+    lua_pushnumber(L, f.z);
+    lua_pushnumber(L, glm::degrees(cam.yaw));
+    lua_pushnumber(L, glm::degrees(cam.pitch));
+    return 5;
+}
+
+int StageSceneIsPointInView(lua_State* L) {
+    const glm::vec3 pt(static_cast<float>(luaL_optnumber(L, 1, 0.0)),
+                       static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                       static_cast<float>(luaL_optnumber(L, 3, 0.0)));
+    const float max_dist = static_cast<float>(luaL_optnumber(L, 4, 10.0));
+    const float min_dot = static_cast<float>(luaL_optnumber(L, 5, 0.45));
+    const Camera cam = G(L).GetCamera();
+    const glm::vec3 delta = pt - cam.position;
+    const float dist = glm::length(delta);
+    bool visible = false;
+    if (dist <= max_dist && dist > 1e-4f) {
+        const float d = glm::dot(delta / dist, cam.Forward());
+        visible = d >= min_dot;
+    }
+    lua_pushboolean(L, visible ? 1 : 0);
+    return 1;
+}
+
+int StageSceneGetZoom(lua_State* L) {
+    lua_pushnumber(L, G(L).GetPlayer().zoom);
+    return 1;
+}
+
+int StageSceneIsActionPressed(lua_State* L) {
+    const InputState& in = G(L).LastInput();
+    const uint32_t mask = kPadZoom | kPadAction;
+    lua_pushboolean(L, ((in.held | in.pressed) & mask) != 0 ? 1 : 0);
+    return 1;
+}
+
+int StageSceneIsPushingToward(lua_State* L) {
+    const Player& player = G(L).GetPlayer();
+    const float dx = static_cast<float>(luaL_optnumber(L, 1, 0.0)), dz = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+    const float limit = glm::radians(static_cast<float>(luaL_optnumber(L, 3, 45.0)));
+    bool pushing = false;
+    if (std::abs(dx) + std::abs(dz) > 1e-6f && !player.LeftStickLocked() && player.StickMagnitude() > 0.2f) {
+        float d = player.StickHeading() - std::atan2(dx, dz);
+        d = std::remainder(d, 6.2831853f);
+        pushing = std::abs(d) < limit;
+    }
+    lua_pushboolean(L, pushing ? 1 : 0);
+    return 1;
+}
+
+int StageSceneGetMarker(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        if (const auto p = c->Marker(Str(L, 1))) {
+            lua_pushnumber(L, p->x);
+            lua_pushnumber(L, p->y);
+            lua_pushnumber(L, p->z);
+            return 3;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageSceneLoadProp(lua_State* L) {
+    bool ok = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        const std::string vac = lua_isstring(L, 3) ? Str(L, 3) : std::string();
+        ok = c->LoadProp(Str(L, 1), Str(L, 2), vac);
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int StageSceneSetPropVisible(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetPropVisible(Str(L, 1), lua_toboolean(L, 2) != 0);
+    }
+    return 0;
+}
+
+int StageSceneSetPropTransform(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec3 pos(static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 4, 0.0)));
+        const glm::vec3 rot(static_cast<float>(luaL_optnumber(L, 5, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 6, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 7, 0.0)));
+        const glm::vec3 scl(static_cast<float>(luaL_optnumber(L, 8, 1.0)),
+                            static_cast<float>(luaL_optnumber(L, 9, 1.0)),
+                            static_cast<float>(luaL_optnumber(L, 10, 1.0)));
+        c->SetPropTransform(Str(L, 1), pos, rot, scl);
+    }
+    return 0;
+}
+
+int StageSceneSetPropMatrix(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        glm::mat4 m(1.0f);
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                const int arg = 2 + row * 4 + col;
+                const float def = (row == col) ? 1.0f : 0.0f;
+                m[col][row] = static_cast<float>(luaL_optnumber(L, arg, def));
+            }
+        }
+        c->SetPropMatrix(Str(L, 1), m);
+    }
+    return 0;
+}
+
+int StageSceneSetPropMaterialScale(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetPropMaterialScale(Str(L, 1), Str(L, 2), static_cast<float>(luaL_optnumber(L, 3, 1.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetPropTint(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec4 tint(static_cast<float>(luaL_optnumber(L, 2, 1.0)),
+                             static_cast<float>(luaL_optnumber(L, 3, 1.0)),
+                             static_cast<float>(luaL_optnumber(L, 4, 1.0)),
+                             static_cast<float>(luaL_optnumber(L, 5, 1.0)));
+        c->SetPropTint(Str(L, 1), tint);
+    }
+    return 0;
+}
+
+int StageSceneSetToyPower(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) c->SetToyPower(static_cast<float>(luaL_checknumber(L, 1)));
+    return 0;
+}
+
+int StageSceneReducedFlashing(lua_State* L) {
+    lua_pushboolean(L, G(L).ReducedFlashing());
+    return 1;
+}
+
+int StageSceneSetSwarm(lua_State* L) {
+    ConceptLoop* c = G(L).Concept();
+    if (!c) return 0;
+    if (lua_gettop(L) < 2) {
+        c->Swarm().Hide();
+        return 0;
+    }
+    c->Swarm().SetClock(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
+                        glm::vec3(static_cast<float>(luaL_optnumber(L, 3, 1.0)), static_cast<float>(luaL_optnumber(L, 4, 1.0)),
+                                  static_cast<float>(luaL_optnumber(L, 5, 1.0))));
+    return 0;
+}
+
+int StageSceneSwarmSize(lua_State* L) {
+    const ConceptLoop* c = G(L).Concept();
+    lua_pushinteger(L, c ? static_cast<lua_Integer>(const_cast<ConceptLoop*>(c)->Swarm().Animals()) : 0);
+    return 1;
+}
+
+int StageSceneSwarmRush(lua_State* L) {
+    glm::vec3 at{0.0f};
+    float strength = 0.0f;
+    ConceptLoop* c = G(L).Concept();
+    if (!c || !c->Swarm().TakeRush(at, strength)) return 0;
+    lua_pushnumber(L, at.x);
+    lua_pushnumber(L, at.y);
+    lua_pushnumber(L, at.z);
+    lua_pushnumber(L, strength);
+    return 4;
+}
+
+int StageSceneSetAirDust(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetAirDust(lua_toboolean(L, 1) != 0);
+    }
+    return 0;
+}
+
+int StageSceneSetPropAnimFrame(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetPropAnimFrame(Str(L, 1), static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetPropAnimPlayback(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const bool playing = lua_toboolean(L, 2) != 0;
+        const float speed = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+        const bool loop = lua_isnone(L, 4) ? true : (lua_toboolean(L, 4) != 0);
+        c->SetPropAnimPlayback(Str(L, 1), playing, speed, loop);
+    }
+    return 0;
+}
+
+int StageSceneGetPropAnimInfo(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        uint32_t frame_count = 0;
+        float fps = 0.0f;
+        float start_frame = 0.0f;
+        float current_frame = 0.0f;
+        if (c->GetPropAnimInfo(Str(L, 1), frame_count, fps, start_frame, current_frame)) {
+            lua_pushnumber(L, static_cast<lua_Number>(frame_count));
+            lua_pushnumber(L, fps);
+            lua_pushnumber(L, start_frame);
+            lua_pushnumber(L, current_frame);
+            return 4;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageSceneGetConceptFlag(lua_State* L) {
+    bool enabled = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        enabled = c->GetConceptFlag(Str(L, 1));
+    }
+    lua_pushboolean(L, enabled ? 1 : 0);
+    return 1;
+}
+
+int StageSceneSetConceptFlag(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetConceptFlag(Str(L, 1), lua_toboolean(L, 2) != 0);
+    }
+    return 0;
+}
+
+int StageSceneSetLight(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const bool enabled = lua_toboolean(L, 2) != 0;
+        const float intensity = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+        const glm::vec3 color(static_cast<float>(luaL_optnumber(L, 4, 1.0)),
+                              static_cast<float>(luaL_optnumber(L, 5, 1.0)),
+                              static_cast<float>(luaL_optnumber(L, 6, 1.0)));
+        c->SetLight(Str(L, 1), enabled, intensity, color);
+    }
+    return 0;
+}
+
+int StageSceneSetLightScales(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetLightScales(Str(L, 1), static_cast<float>(luaL_optnumber(L, 2, 1.0)), static_cast<float>(luaL_optnumber(L, 3, 1.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetLightPos(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec3 pos(static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 4, 0.0)));
+        c->SetLightPos(Str(L, 1), pos);
+    }
+    return 0;
+}
+
+int StageSceneSetLightAim(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec3 dir(static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 3, -1.0)),
+                            static_cast<float>(luaL_optnumber(L, 4, 0.0)));
+        const float umbra = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+        const float penumbra = static_cast<float>(luaL_optnumber(L, 6, 0.0));
+        const float range = static_cast<float>(luaL_optnumber(L, 7, 0.0));
+        c->SetLightAim(Str(L, 1), dir, umbra, penumbra, range);
+    }
+    return 0;
+}
+
+int StageSceneSetLook(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetLook(Str(L, 1), static_cast<float>(luaL_optnumber(L, 2, 1.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetAtmosphere(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float density = static_cast<float>(luaL_optnumber(L, 1, 0.018));
+        const glm::vec3 fog(static_cast<float>(luaL_optnumber(L, 2, 0.04)),
+                            static_cast<float>(luaL_optnumber(L, 3, 0.06)),
+                            static_cast<float>(luaL_optnumber(L, 4, 0.09)));
+        const float near_d = static_cast<float>(luaL_optnumber(L, 5, 1.5));
+        const float far_d = static_cast<float>(luaL_optnumber(L, 6, 26.0));
+        const glm::vec3 lift(static_cast<float>(luaL_optnumber(L, 7, 0.012)),
+                             static_cast<float>(luaL_optnumber(L, 8, 0.018)),
+                             static_cast<float>(luaL_optnumber(L, 9, 0.026)));
+        c->SetAtmosphere(density, fog, near_d, far_d, lift);
+    }
+    return 0;
+}
+
+int StageSceneSetGrade(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec3 color_scale(static_cast<float>(luaL_optnumber(L, 1, 0.94)),
+                                    static_cast<float>(luaL_optnumber(L, 2, 1.01)),
+                                    static_cast<float>(luaL_optnumber(L, 3, 1.09)));
+        const float exposure_ev = static_cast<float>(luaL_optnumber(L, 4, -0.35));
+        const float start_slope = static_cast<float>(luaL_optnumber(L, 5, 0.36));
+        const float end_slope = static_cast<float>(luaL_optnumber(L, 6, 0.58));
+        const glm::vec3 ambient(static_cast<float>(luaL_optnumber(L, 7, 0.018)),
+                                static_cast<float>(luaL_optnumber(L, 8, 0.022)),
+                                static_cast<float>(luaL_optnumber(L, 9, 0.028)));
+        const float grain = static_cast<float>(luaL_optnumber(L, 10, 0.70));
+        const bool pinned = lua_toboolean(L, 11) != 0;
+        c->SetGrade(color_scale, exposure_ev, start_slope, end_slope, ambient, grain, pinned);
+    }
+    return 0;
+}
+
+int StageSceneSetBloom(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float weight = static_cast<float>(luaL_optnumber(L, 1, 1.2));
+        const float extraction = static_cast<float>(luaL_optnumber(L, 2, 2.0));
+        const float size = static_cast<float>(luaL_optnumber(L, 3, 2.0));
+        c->SetBloom(weight, extraction, size);
+    }
+    return 0;
+}
+
+int StageSceneSetDof(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const bool enabled = lua_toboolean(L, 1) != 0;
+        const float focus_dist = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float aperture = static_cast<float>(luaL_optnumber(L, 3, 3.4));
+        const float focal_length = static_cast<float>(luaL_optnumber(L, 4, 34.0));
+        const bool near_disable = lua_toboolean(L, 5) != 0;
+        const float near_limit = static_cast<float>(luaL_optnumber(L, 6, 0.0));
+        c->SetDof(enabled, focus_dist, aperture, focal_length, near_disable, near_limit);
+    }
+    return 0;
+}
+
+int StageSceneSetDofFocusTarget(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const bool enabled = lua_toboolean(L, 1) != 0;
+        const float x = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+        const float y = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+        const float z = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+        c->SetDofFocusTarget(enabled, glm::vec3(x, y, z));
+    }
+    return 0;
+}
+
+int StageSceneSetMotionBlur(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float shutter = static_cast<float>(luaL_optnumber(L, 1, 1.0 / 42.0));
+        c->SetMotionBlur(shutter);
+    }
+    return 0;
+}
+
+int StageSceneSetGiBoost(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float boost = static_cast<float>(luaL_optnumber(L, 1, 1.65));
+        c->SetGiBoost(boost);
+    }
+    return 0;
+}
+
+int StageSceneSetLens(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float ca_px = static_cast<float>(luaL_optnumber(L, 1, 0.85));
+        const float vignette = static_cast<float>(luaL_optnumber(L, 2, 0.24));
+        const float softness = static_cast<float>(luaL_optnumber(L, 3, 0.22));
+        const float smear_px = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+        const float smear_deg = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+        c->SetLens(ca_px, vignette, softness, smear_px, smear_deg);
+    }
+    return 0;
+}
+
+int StageSceneSetFilmicGrade(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float sat = static_cast<float>(luaL_optnumber(L, 1, 0.86));
+        const float contrast = static_cast<float>(luaL_optnumber(L, 2, 0.90));
+        const float hi_roll = static_cast<float>(luaL_optnumber(L, 3, 0.45));
+        const float mid_gamma = static_cast<float>(luaL_optnumber(L, 4, 1.00));
+        const glm::vec3 sh(static_cast<float>(luaL_optnumber(L, 5, 1.0)),
+                           static_cast<float>(luaL_optnumber(L, 6, 1.0)),
+                           static_cast<float>(luaL_optnumber(L, 7, 1.0)));
+        const glm::vec3 hi(static_cast<float>(luaL_optnumber(L, 8, 1.0)),
+                           static_cast<float>(luaL_optnumber(L, 9, 1.0)),
+                           static_cast<float>(luaL_optnumber(L, 10, 1.0)));
+        glm::vec3 lift(-1.0f);
+        if (lua_isnumber(L, 11)) {
+            lift = glm::vec3(static_cast<float>(luaL_optnumber(L, 11, 0.0)),
+                             static_cast<float>(luaL_optnumber(L, 12, 0.0)),
+                             static_cast<float>(luaL_optnumber(L, 13, 0.0)));
+        }
+        c->SetFilmicGrade(sat, contrast, hi_roll, mid_gamma, sh, hi, lift);
+    }
+    return 0;
+}
+
+int StageSceneSetBurntWhite(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) c->SetBurntWhite(static_cast<float>(luaL_optnumber(L, 1, 0.0)));
+    return 0;
+}
+
+int StageSceneSetHaze(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float scatter = static_cast<float>(luaL_optnumber(L, 1, 0.045));
+        const float aniso = static_cast<float>(luaL_optnumber(L, 2, 0.50));
+        const float h_falloff = static_cast<float>(luaL_optnumber(L, 3, 0.40));
+        const float max_dist = static_cast<float>(luaL_optnumber(L, 4, 14.0));
+        const float base_y = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+        const glm::vec3 tint(static_cast<float>(luaL_optnumber(L, 6, 1.0)),
+                             static_cast<float>(luaL_optnumber(L, 7, 1.0)),
+                             static_cast<float>(luaL_optnumber(L, 8, 1.0)));
+        c->SetHaze(scatter, aniso, h_falloff, max_dist, base_y, tint);
+    }
+    return 0;
+}
+
+int StageSceneSetVolSmoke(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const float density = static_cast<float>(luaL_optnumber(L, 1, 0.0));
+        const glm::vec3 center(static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                               static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                               static_cast<float>(luaL_optnumber(L, 4, 0.0)));
+        const glm::vec3 extents(static_cast<float>(luaL_optnumber(L, 5, 1.0)),
+                                static_cast<float>(luaL_optnumber(L, 6, 1.0)),
+                                static_cast<float>(luaL_optnumber(L, 7, 1.0)));
+        const float h_falloff = static_cast<float>(luaL_optnumber(L, 8, 1.0));
+        const float floor_y = static_cast<float>(luaL_optnumber(L, 9, 0.0));
+        const glm::vec3 albedo(static_cast<float>(luaL_optnumber(L, 10, 0.75)),
+                               static_cast<float>(luaL_optnumber(L, 11, 0.78)),
+                               static_cast<float>(luaL_optnumber(L, 12, 0.82)));
+        const float ambient = static_cast<float>(luaL_optnumber(L, 13, 0.15));
+        const float light_gain = static_cast<float>(luaL_optnumber(L, 14, 1.2));
+        const float noise_scale = static_cast<float>(luaL_optnumber(L, 15, 0.9));
+        const float phase = static_cast<float>(luaL_optnumber(L, 16, 0.0));
+        c->SetVolSmoke(density, center, extents, h_falloff, floor_y, albedo, ambient, light_gain, noise_scale, phase);
+    }
+    return 0;
+}
+
+int StageSceneSetPuff(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        if (lua_gettop(L) == 0) {
+            c->ClearPuffs();
+            return 0;
+        }
+        float v[8];
+        for (int i = 0; i < 8; ++i) v[i] = static_cast<float>(luaL_optnumber(L, i + 2, 0.0));
+        c->SetPuff(static_cast<int>(luaL_checkinteger(L, 1)), {v[0], v[1], v[2]}, v[3], {v[4], v[5], v[6]}, v[7]);
+    }
+    return 0;
+}
+
+int StageSceneSetChaseRunning(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) c->SetChaseRunning(lua_toboolean(L, 1) != 0);
+    return 0;
+}
+
+int StageSceneSetCameraShake(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetCameraShake(static_cast<float>(luaL_optnumber(L, 1, 0.0)),
+                          static_cast<float>(luaL_optnumber(L, 2, 0.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetCameraTremble(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetCameraTremble(static_cast<float>(luaL_optnumber(L, 1, 0.0)));
+    }
+    return 0;
+}
+
+int StageSceneSetTitleOverlay(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->SetTitleOverlay(Str(L, 1), Str(L, 2),
+                           static_cast<float>(luaL_optnumber(L, 3, 0.0)),
+                           static_cast<float>(luaL_optnumber(L, 4, 0.0)),
+                           static_cast<float>(luaL_optnumber(L, 5, 0.0)));
+    }
+    return 0;
+}
+
+int StageSceneSampleFig1cPose(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        std::array<float, 16> m{};
+        if (c->SampleFig1cPose(static_cast<int>(luaL_optinteger(L, 1, 861)), m)) {
+            lua_createtable(L, 16, 0);
+            for (int i = 0; i < 16; ++i) {
+                lua_pushnumber(L, static_cast<lua_Number>(m[i]));
+                lua_rawseti(L, -2, i + 1);
+            }
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageSceneSampleFig1cBall(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        glm::vec3 b(0.0f);
+        if (c->SampleFig1cBall(static_cast<int>(luaL_optinteger(L, 1, 777)), b)) {
+            lua_pushnumber(L, b.x);
+            lua_pushnumber(L, b.y);
+            lua_pushnumber(L, b.z);
+            return 3;
+        }
+    }
+    return 0;
+}
+
+int StageSceneSampleFig1cKeyEnergy(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        float e = 400.0f;
+        if (c->SampleFig1cKeyEnergy(static_cast<int>(luaL_optinteger(L, 1, 861)), e)) {
+            lua_pushnumber(L, e);
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageSceneSampleShot1cDoorAngle(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        float deg = 42.0f;
+        if (c->SampleShot1cDoorAngle(static_cast<int>(luaL_optinteger(L, 1, 777)), deg)) {
+            lua_pushnumber(L, deg);
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageScenePlayAudio(lua_State* L) {
+    uint32_t handle = 0;
+    if (ConceptLoop* c = G(L).Concept()) {
+        glm::vec3 pos(0.0f);
+        const glm::vec3* pos_ptr = nullptr;
+        if (lua_istable(L, 2)) {
+            lua_rawgeti(L, 2, 1);
+            pos.x = static_cast<float>(lua_tonumber(L, -1));
+            lua_rawgeti(L, 2, 2);
+            pos.y = static_cast<float>(lua_tonumber(L, -1));
+            lua_rawgeti(L, 2, 3);
+            pos.z = static_cast<float>(lua_tonumber(L, -1));
+            lua_pop(L, 3);
+            pos_ptr = &pos;
+        }
+        const float volume = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+        const bool loop = lua_toboolean(L, 4) != 0;
+        const std::string donor = lua_isstring(L, 5) ? Str(L, 5) : std::string();
+        handle = c->PlayAudio(Str(L, 1), pos_ptr, volume, loop, donor);
+    }
+    lua_pushnumber(L, static_cast<lua_Number>(handle));
+    return 1;
+}
+
+int StageSceneSetAmbienceGain(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const auto handle = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+        c->SetAmbienceGain(handle, static_cast<float>(luaL_checknumber(L, 2)));
+    }
+    return 0;
+}
+
+int StageSceneStopAudio(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const uint32_t handle = static_cast<uint32_t>(luaL_optnumber(L, 1, 0.0));
+        const float fade = static_cast<float>(luaL_optnumber(L, 2, 0.2));
+        c->StopAudio(handle, fade);
+    }
+    return 0;
+}
+
+int StageSceneFinishLoop(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        c->RequestFinish();
+    }
+    return 0;
+}
+
+int StageSceneLoadEndSet(lua_State* L) {
+    bool ok = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        ok = c->LoadEndSet(Str(L, 1));
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int StageSceneReloadMainScene(lua_State* L) {
+    bool ok = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        ok = c->ReloadMainScene();
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int StageSceneSetCollisionOwnerActive(lua_State* L) {
+    bool ok = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        ok = c->SetCollisionOwnerActive(Str(L, 1), lua_toboolean(L, 2) != 0);
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int StageSceneWarpPlayer(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const glm::vec3 pos(static_cast<float>(luaL_optnumber(L, 1, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 2, 0.0)),
+                            static_cast<float>(luaL_optnumber(L, 3, 0.0)));
+        const float yaw_deg = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+        const float pitch_deg = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+        c->WarpPlayer(pos, yaw_deg, pitch_deg);
+    }
+    return 0;
+}
+
+int StageSceneReadConceptFile(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        if (const auto text = c->ReadConceptFile(Str(L, 1))) {
+            lua_pushlstring(L, text->data(), text->size());
+            return 1;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int StageSceneConsumeDebugKey(lua_State* L) {
+    bool pressed = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        pressed = c->ConsumeDebugKey(Str(L, 1));
+    }
+    lua_pushboolean(L, pressed ? 1 : 0);
+    return 1;
+}
+
+int StageSceneTriggerLisaJumpscare(lua_State* L) {
+    bool ok = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        ok = c->TriggerLisaJumpscare();
+    }
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int StageSceneIsLisaJumpscarePlaying(lua_State* L) {
+    bool playing = false;
+    if (ConceptLoop* c = G(L).Concept()) {
+        playing = c->IsLisaJumpscarePlaying();
+    }
+    lua_pushboolean(L, playing ? 1 : 0);
+    return 1;
+}
+
+int StageSceneSetBigZoom(lua_State* L) {
+    if (ConceptLoop* c = G(L).Concept()) {
+        const bool enabled = lua_toboolean(L, 1) != 0;
+        const float target = lua_isnumber(L, 2) ? static_cast<float>(lua_tonumber(L, 2)) : 2.0f;
+        c->SetBigZoom(enabled, target, static_cast<float>(luaL_optnumber(L, 3, 0.0)));
+    }
+    return 0;
+}
+
 }
 
 void RegisterGameBindings(LuaVm& vm, Game& game) {
@@ -555,6 +1248,74 @@ void RegisterGameBindings(LuaVm& vm, Game& game) {
     vm.RegisterModule("ShGameStatus", status);
     const luaL_Reg parameter[] = {{"ReloadParameterTables", ParameterReloadTables}, {nullptr, nullptr}};
     vm.RegisterModule("ShParameter", parameter);
+    const luaL_Reg stage_scene[] = {
+        {"GetPlayerPos", StageSceneGetPlayerPos},
+        {"NudgePlayer", StageSceneNudgePlayer},
+        {"GetPlayerLook", StageSceneGetPlayerLook},
+        {"IsPointInView", StageSceneIsPointInView},
+        {"GetZoom", StageSceneGetZoom},
+        {"IsActionPressed", StageSceneIsActionPressed},
+        {"IsPushingToward", StageSceneIsPushingToward},
+        {"GetMarker", StageSceneGetMarker},
+        {"LoadProp", StageSceneLoadProp},
+        {"SetPropVisible", StageSceneSetPropVisible},
+        {"SetPropTransform", StageSceneSetPropTransform},
+        {"SetPropMatrix", StageSceneSetPropMatrix},
+        {"SetPropTint", StageSceneSetPropTint},
+        {"SetToyPower", StageSceneSetToyPower},
+        {"ReducedFlashing", StageSceneReducedFlashing},
+        {"SetPropMaterialScale", StageSceneSetPropMaterialScale},
+        {"SetAirDust", StageSceneSetAirDust},
+        {"SetSwarm", StageSceneSetSwarm},
+        {"SwarmSize", StageSceneSwarmSize},
+        {"SwarmRush", StageSceneSwarmRush},
+        {"SetPropAnimFrame", StageSceneSetPropAnimFrame},
+        {"SetPropAnimPlayback", StageSceneSetPropAnimPlayback},
+        {"GetPropAnimInfo", StageSceneGetPropAnimInfo},
+        {"GetConceptFlag", StageSceneGetConceptFlag},
+        {"SetConceptFlag", StageSceneSetConceptFlag},
+        {"SetLight", StageSceneSetLight},
+        {"SetLightPos", StageSceneSetLightPos},
+        {"SetLightScales", StageSceneSetLightScales},
+        {"SetLightAim", StageSceneSetLightAim},
+        {"SetLook", StageSceneSetLook},
+        {"SetAtmosphere", StageSceneSetAtmosphere},
+        {"SetGrade", StageSceneSetGrade},
+        {"SetBloom", StageSceneSetBloom},
+        {"SetDof", StageSceneSetDof},
+        {"SetDofFocusTarget", StageSceneSetDofFocusTarget},
+        {"SetMotionBlur", StageSceneSetMotionBlur},
+        {"SetGiBoost", StageSceneSetGiBoost},
+        {"SetLens", StageSceneSetLens},
+        {"SetFilmicGrade", StageSceneSetFilmicGrade},
+        {"SetBurntWhite", StageSceneSetBurntWhite},
+        {"SetHaze", StageSceneSetHaze},
+        {"SetVolSmoke", StageSceneSetVolSmoke},
+        {"SetPuff", StageSceneSetPuff},
+        {"SetChaseRunning", StageSceneSetChaseRunning},
+        {"SetCameraShake", StageSceneSetCameraShake},
+        {"SetCameraTremble", StageSceneSetCameraTremble},
+        {"SetTitleOverlay", StageSceneSetTitleOverlay},
+        {"SampleFig1cPose", StageSceneSampleFig1cPose},
+        {"SampleFig1cBall", StageSceneSampleFig1cBall},
+        {"SampleFig1cKeyEnergy", StageSceneSampleFig1cKeyEnergy},
+        {"SampleShot1cDoorAngle", StageSceneSampleShot1cDoorAngle},
+        {"PlayAudio", StageScenePlayAudio},
+        {"SetAmbienceGain", StageSceneSetAmbienceGain},
+        {"StopAudio", StageSceneStopAudio},
+        {"FinishLoop", StageSceneFinishLoop},
+        {"LoadEndSet", StageSceneLoadEndSet},
+        {"ReloadMainScene", StageSceneReloadMainScene},
+        {"SetCollisionOwnerActive", StageSceneSetCollisionOwnerActive},
+        {"WarpPlayer", StageSceneWarpPlayer},
+        {"ReadConceptFile", StageSceneReadConceptFile},
+        {"ConsumeDebugKey", StageSceneConsumeDebugKey},
+        {"TriggerLisaJumpscare", StageSceneTriggerLisaJumpscare},
+        {"IsLisaJumpscarePlaying", StageSceneIsLisaJumpscarePlaying},
+        {"SetBigZoom", StageSceneSetBigZoom},
+        {nullptr, nullptr},
+    };
+    vm.RegisterModule("StageScene", stage_scene);
 }
 
 }

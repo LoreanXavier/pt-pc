@@ -23,9 +23,7 @@ constexpr uint16_t kTipText = 48;
 constexpr uint16_t kHeaderLine = 74;
 constexpr uint16_t kCameraBarGroup = 80;
 constexpr uint16_t kCameraBar = 81;
-constexpr uint16_t kBackIcon = 113;
 constexpr uint16_t kBackText = 115;
-constexpr uint16_t kBackGlow = 116;
 constexpr uint16_t kEntryGroup = 120;
 constexpr uint16_t kEntryText = 121;
 constexpr uint16_t kSubtitleBarGroup = 136;
@@ -47,8 +45,7 @@ constexpr float kLabelFloor = 0.82f;
 constexpr float kDefaultLine = 2.4f;
 constexpr float kCompactRowStep = 2.0f;
 constexpr glm::vec2 kLineOffset{16.0f, -1.0f};
-constexpr glm::vec2 kBackIconAt{-52.0f, -31.0f};
-constexpr glm::vec2 kBackTextAt{-50.0f, -31.0f};
+constexpr glm::vec2 kBackTextAt{-53.0f, -31.0f};
 constexpr glm::vec2 kQuitTextAt{-25.0f, -31.0f};
 constexpr glm::vec2 kHelpAt{5.0f, -21.5f};
 constexpr glm::vec2 kHelpSize{1100.0f, 60.0f};
@@ -68,15 +65,9 @@ uint16_t Clone(ui::UifModel& model, uint16_t id, uint16_t parent, glm::vec2 at, 
     return model.AddNode(std::move(node), StrCode64(std::format("pc_settings_{}", name)));
 }
 
-void SetCell(ui::UifModel& model, uint16_t id, int texture, float u0, float u1) {
-    ui::UifNode& node = *model.FindById(id);
-    node.material.textures[ui::kUifBase] = texture;
-    node.uvs = {{u0, 0.0f}, {u0, 1.0f}, {u1, 1.0f}, {u1, 0.0f}};
 }
 
-}
-
-void PcSettingsPage::Build(ui::UifModel& model, int icon_atlas, int icon_glow) {
+void PcSettingsPage::Build(ui::UifModel& model) {
     root_ = Clone(model, kContent, kRootNull, glm::vec2(-kCenterX, 0.0f), "root");
     title_ = Clone(model, kTitle, root_, glm::vec2(model.FindById(kTitle)->translate), "title");
     for (int i = 0; i < kMaxSections; ++i) {
@@ -107,8 +98,8 @@ void PcSettingsPage::Build(ui::UifModel& model, int icon_atlas, int icon_glow) {
     }
     help_ = Clone(model, kTipText, root_, kHelpAt, "help");
     model.FindById(help_)->size = kHelpSize;
-    back_icon_ = Clone(model, kBackIcon, root_, kBackIconAt, "back_icon");
-    back_glow_ = Clone(model, kBackGlow, root_, kBackIconAt, "back_glow");
+    footer_bar_ = Clone(model, kCameraBarGroup, root_, glm::vec2(0.0f), "footer_bar_group");
+    Clone(model, kCameraBar, footer_bar_, glm::vec2(0.0f), "footer_bar");
     back_text_ = Clone(model, kBackText, root_, kBackTextAt, "back_text");
     quit_text_ = Clone(model, kBackText, root_, kQuitTextAt, "quit_text");
     navigation_text_ = Clone(model, kBackText, root_, glm::vec2(2.0f, -31.0f), "navigation_text");
@@ -139,10 +130,6 @@ void PcSettingsPage::Build(ui::UifModel& model, int icon_atlas, int icon_glow) {
     tab_next_text_ = Clone(model, kBackText, root_, glm::vec2(0.0f), "tab_next");
     donate_text_ = Clone(model, kBackText, root_, glm::vec2(0.0f), "donate");
     footer_text_ = Clone(model, kBackText, root_, glm::vec2(0.0f), "update_button");
-    if (icon_atlas >= 0 && icon_glow >= 0) {
-        SetCell(model, back_icon_, icon_atlas, 0.5f, 1.0f);
-        SetCell(model, back_glow_, icon_glow, 0.5f, 1.0f);
-    }
     flash_node_ = static_cast<uint32_t>(model.Names()[kSubtitleBarGroup]);
 }
 
@@ -155,6 +142,7 @@ void PcSettingsPage::Open(PcSettingsSource* source) {
     scroll_y_ = 0.0f;
     tab_scroll_ = 0.0f;
     open_time_ = 0.0f;
+    footer_hover_ = Footer::None;
     confirming_ = false;
     dropdown_open_ = false;
     flash_frame_ = 0.0f;
@@ -185,6 +173,7 @@ void PcSettingsPage::Refresh(bool preserve_focus) {
     }
     if (update_dialog_) found = footer_.has_value();
     cursor_ = std::clamp(cursor_, Tabbed() ? -1 : 0, static_cast<int>(rows_.size()));
+    while (CurrentRow() && !CurrentRow()->focusable) ++cursor_;
     const PcSettingRow* current = CurrentRow();
     if (confirming_ && (!found || !current || !current->action || !current->enabled)) confirming_ = false;
     if (dropdown_open_ && (!found || !current || !current->dropdown || !current->enabled)) dropdown_open_ = false;
@@ -240,7 +229,10 @@ void PcSettingsPage::Scroll() {
             const Placed& p = rows_[cursor_];
             const float top = p.first ? p.label.y + header_gap_ : p.label.y + row_step_ * 0.5f;
             if (top + scroll_y_ > kTop) scroll_y_ = kTop - top;
-            if (RowBottom(p) + scroll_y_ < WindowBottom()) scroll_y_ = WindowBottom() - RowBottom(p);
+            int last = cursor_;
+            while (last + 1 < n && !RowOf(rows_[last + 1]).focusable) ++last;
+            const float bottom = RowBottom(rows_[last]);
+            if (bottom + scroll_y_ < WindowBottom()) scroll_y_ = WindowBottom() - bottom;
         }
         scroll_y_ = std::clamp(scroll_y_, 0.0f, most);
         return;
@@ -325,6 +317,7 @@ void PcSettingsPage::SourceChanged() {
     if (source_) {
         if (const int c = source_->TakeCursor(); c >= 0) {
             cursor_ = std::clamp(c, 0, static_cast<int>(rows_.size()));
+            while (CurrentRow() && !CurrentRow()->focusable) ++cursor_;
             Scroll();
         }
     }
@@ -475,7 +468,7 @@ bool PcSettingsPage::ShowRowPage(std::string_view label) {
 bool PcSettingsPage::SetValue(std::string_view label, int value) {
     ShowRowPage(label);
     const PcSettingRow* row = FindRow(label);
-    if (!row || !source_) {
+    if (!row || !row->focusable || !source_) {
         return false;
     }
     source_->Set(row->id, value);
@@ -488,6 +481,7 @@ bool PcSettingsPage::Focus(std::string_view label) {
     if (footer_ && footer_->label == label) return true;
     for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
         if (RowOf(rows_[i]).label == label) {
+            if (!RowOf(rows_[i]).focusable) return false;
             cursor_ = i;
             confirming_ = false;
             Scroll();
@@ -530,8 +524,41 @@ void PcSettingsPage::OpenUpdateDialog(Game& game) {
 }
 
 bool PcSettingsPage::BackAt(glm::vec2 units) const {
-    units.x += kCenterX;
-    return units.x >= kBackIconAt.x - 3.0f && units.x <= kBackTextAt.x + 10.0f && std::abs(units.y - kBackTextAt.y) <= 2.0f;
+    const float right = std::max(kBackTextAt.x + 13.0f - kCenterX, (back_rect_.z - 640.0f) / UiCanvas::kUnit + 1.0f);
+    return units.x >= kBackTextAt.x - 2.0f - kCenterX && units.x <= right && std::abs(units.y - kBackTextAt.y) <= 2.0f;
+}
+
+bool PcSettingsPage::HintAt(glm::vec2 units) const {
+    const PcSettingRow* row = CurrentRow();
+    if (!row || !row->enabled || Tabbed() || FullScreen() || hint_rect_.z <= hint_rect_.x) return false;
+    if (!source_->IsLoopBrowser() && !Browser() && Gallery() == PcGallery::None) return false;
+    const glm::vec2 px(640.0f + units.x * UiCanvas::kUnit, 360.0f - units.y * UiCanvas::kUnit);
+    return px.x >= hint_rect_.x - 4.0f && px.x <= hint_rect_.z + 4.0f && px.y >= hint_rect_.y - 6.0f && px.y <= hint_rect_.w + 6.0f;
+}
+
+PcSettingsPage::Footer PcSettingsPage::FooterAt(glm::vec2 units) const {
+    if (DonateAt(units)) return Footer::Donate;
+    if (UpdateAt(units)) return Footer::Update;
+    if (HintAt(units)) return Footer::Hint;
+    return BackAt(units) ? Footer::Back : Footer::None;
+}
+
+PcSettingsPage::Footer PcSettingsPage::FooterLit() const {
+    if (confirming_ || dropdown_open_) return Footer::None;
+    if (footer_hover_ != Footer::None) return footer_hover_;
+    return cursor_ == static_cast<int>(rows_.size()) ? Footer::Back : Footer::None;
+}
+
+float PcSettingsPage::FlashAlpha(float frame) const {
+    float alpha = 1.0f;
+    if (!flash_animation_) return alpha;
+    for (const ui::UiaNode& node : flash_animation_->Nodes()) {
+        if (node.node != flash_node_) continue;
+        for (const ui::UiaTrack& track : node.tracks) {
+            if (track.unit == ui::UiaAnimation::kColor) alpha = ui::UiaAnimation::Sample(track, frame).a;
+        }
+    }
+    return alpha;
 }
 
 bool PcSettingsPage::QuitAt(glm::vec2 units) const {
@@ -544,6 +571,8 @@ void PcSettingsPage::Move(Game& game, int delta) {
     const int n = static_cast<int>(rows_.size()) + 1 + strip;
     const bool music_on = Gallery() == PcGallery::Wall && PanelOf(cursor_).music && PanelOf(cursor_).music_playing;
     cursor_ = ((cursor_ + strip + delta) % n + n) % n - strip;
+    while (CurrentRow() && !CurrentRow()->focusable)
+        cursor_ = (cursor_ + strip + (delta < 0 ? -1 : 1) + n) % n - strip;
     confirming_ = false;
     preview_id_ = -1;
     flash_frame_ = 0.0f;
@@ -727,6 +756,11 @@ PcSettingsPage::Result PcSettingsPage::Update(Game& game, const MenuInput& input
         SwitchTab(game, input.tab_prev ? -1 : 1);
         return Result::None;
     }
+    if (const Footer over = input.pointer_valid ? FooterAt(input.pointer) : Footer::None; over != footer_hover_) {
+        footer_hover_ = over;
+        footer_flash_ = 0.0f;
+        if (over != Footer::None && game.Audio()) PlayCursor(game);
+    }
     if (const ScrollBar bar = Bar(); bar.scrollable) {
         const auto inside = [&](glm::vec4 box, float grow) {
             const float x = input.pointer.x + kCenterX;
@@ -748,36 +782,21 @@ PcSettingsPage::Result PcSettingsPage::Update(Game& game, const MenuInput& input
     } else {
         arrow_up_hover_ = arrow_down_hover_ = false;
     }
-    if (input.pointer_valid && DonateShown() && !Tabbed()) {
-        donate_hover_ = DonateAt(input.pointer);
-        if (input.click && donate_hover_) {
-            Donate(game);
+    if (input.click && (footer_hover_ == Footer::Donate || footer_hover_ == Footer::Update || footer_hover_ == Footer::Hint)) {
+        last_pointer_ = input.pointer;
+        if (footer_hover_ == Footer::Donate) Donate(game);
+        else if (footer_hover_ == Footer::Update) OpenUpdateDialog(game);
+        else Change(game, 1, true);
+        return Result::None;
+    }
+    if (input.pointer_valid && input.click && Tabbed()) {
+        const int tab = TabAt(input.pointer);
+        if (tab >= 0 || tab == -2 || tab == -3) {
+            if (tab >= 0) ShowTab(game, tab);
+            else SwitchTab(game, tab == -2 ? -1 : 1);
             last_pointer_ = input.pointer;
             return Result::None;
         }
-    }
-    if (input.pointer_valid && Tabbed()) {
-        donate_hover_ = DonateAt(input.pointer);
-        if (input.click) {
-            if (donate_hover_) {
-                Donate(game);
-                last_pointer_ = input.pointer;
-                return Result::None;
-            }
-            const int tab = TabAt(input.pointer);
-            if (tab >= 0 || tab == -2 || tab == -3) {
-                if (tab >= 0) ShowTab(game, tab);
-                else SwitchTab(game, tab == -2 ? -1 : 1);
-                last_pointer_ = input.pointer;
-                return Result::None;
-            }
-        }
-    }
-    update_hover_ = input.pointer_valid && UpdateAt(input.pointer);
-    if (update_hover_ && input.click) {
-        last_pointer_ = input.pointer;
-        OpenUpdateDialog(game);
-        return Result::None;
     }
     if (input.pointer_valid) {
         if (Gallery() == PcGallery::Wall && input.click && !rows_.empty()) {
@@ -802,7 +821,8 @@ PcSettingsPage::Result PcSettingsPage::Update(Game& game, const MenuInput& input
                 }
             }
         }
-        const int hovered = RowAt(input.pointer);
+        int hovered = RowAt(input.pointer);
+        if (const auto* row = RowAtIndex(hovered); row && !row->focusable) hovered = -1;
         if (input.pointer != last_pointer_ && hovered >= 0 && hovered != cursor_) {
             cursor_ = hovered;
             confirming_ = false;
@@ -1147,6 +1167,7 @@ bool PcSettingsPage::DialogView(dialog::View& view, int language) const {
 
 void PcSettingsPage::Step(bool active) {
     flash_frame_ += 2.0f;
+    footer_flash_ += 2.0f;
     if (active && ++refresh_frames_ >= (source_ ? std::max(1, source_->RefreshEveryFrames()) : 15)) {
         refresh_frames_ = 0;
         Refresh();
@@ -1192,6 +1213,7 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
     view.State(tab_rule_).visible = tabbed;
     view.State(tab_bar_group_).visible = tabbed;
     view.State(tab_bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, 0.45f);
+    const Footer lit = FooterLit();
     for (const auto [node, token, x] : {std::tuple{tab_prev_text_, "{tabprev}", strip_left_}, std::tuple{tab_next_text_, "{tabnext}", kStripRight - kTabEnd + 1.0f}}) {
         auto& state = view.State(node);
         state.visible = tabbed && tab_spans_.size() > 1;
@@ -1217,9 +1239,10 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
         }
         const float width = donate_latch_language_ == latch ? donate_latched_ : donate_width_;
         state.offset = glm::vec2(std::round((kStripRight - 1.0f - width) * 10.0f) * 0.1f, -31.0f);
-        state.color = glm::vec4(1.0f, 1.0f, 1.0f, donate_hover_ ? 1.0f : 0.8f);
+        state.color = glm::vec4(1.0f, 1.0f, 1.0f, lit == Footer::Donate ? 1.0f : 0.8f);
     }
     text(back_text_, "pc_back");
+    view.State(back_text_).text = "{back} " + *view.State(back_text_).text;
     const bool quit_selected = false;
     {
         auto& state = view.State(footer_text_);
@@ -1237,7 +1260,7 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
         }
         const float width = update_latch_text_ == shown ? update_latched_ : 0.0f;
         state.offset = glm::vec2(std::round((kCenterX - 0.5f * width) * 10.0f) * 0.1f, -31.0f);
-        state.color = glm::vec4(1.0f, 1.0f, 1.0f, footer_ && !footer_->enabled ? 0.4f : update_hover_ ? 1.0f : 0.8f);
+        state.color = glm::vec4(1.0f, 1.0f, 1.0f, footer_ && !footer_->enabled ? 0.4f : lit == Footer::Update ? 1.0f : 0.8f);
     }
     text(quit_text_, "pc_quit");
     view.State(quit_text_).visible = false;
@@ -1255,7 +1278,19 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
     view.State(navigation_text_).visible = !tabbed && ((source_ && source_->IsLoopBrowser()) || two_columns || gallery != PcGallery::None);
     view.State(back_text_).font_type = UiFontType::PcSystem;
     view.State(quit_text_).font_type = UiFontType::PcSystem;
-    view.State(back_text_).color = glm::vec4(1.0f, 1.0f, 1.0f, cursor_ == static_cast<int>(rows_.size()) ? 1.0f : 0.55f);
+    view.State(back_text_).color = glm::vec4(1.0f, 1.0f, 1.0f, lit == Footer::Back ? 1.0f : 0.8f);
+    view.State(navigation_text_).color = glm::vec4(1.0f, 1.0f, 1.0f, lit == Footer::Hint ? 1.0f : 0.8f);
+    back_rect_ = view.TextRect(back_text_).value_or(glm::vec4(0.0f));
+    hint_rect_ = view.State(navigation_text_).visible ? view.TextRect(navigation_text_).value_or(glm::vec4(0.0f)) : glm::vec4(0.0f);
+    {
+        const glm::vec4 box = lit == Footer::Back ? back_rect_ : lit == Footer::Hint ? hint_rect_ : lit == Footer::Update ? update_rect_ : donate_rect_;
+        auto& bar = view.State(footer_bar_);
+        bar.visible = lit != Footer::None && box.z > box.x && !(lit == Footer::Update && footer_ && !footer_->enabled);
+        bar.offset = glm::vec2(((box.x + box.z) * 0.5f - 640.0f) / UiCanvas::kUnit + kCenterX, kBackTextAt.y);
+        bar.scale = glm::vec2(std::max(0.85f, ((box.z - box.x) * 0.5f / UiCanvas::kUnit + 5.5f) / bar_half_), 1.0f);
+        const float ramp = std::clamp((footer_hover_ != Footer::None ? footer_flash_ : flash_frame_) / 6.0f, 0.0f, 1.0f);
+        bar.color = glm::vec4(1.0f, 1.0f, 1.0f, std::max(FlashAlpha(footer_hover_ != Footer::None ? footer_flash_ : flash_frame_), ramp * ramp * (3.0f - 2.0f * ramp)));
+    }
     view.State(quit_text_).color = glm::vec4(1.0f, 1.0f, 1.0f, quit_selected ? 1.0f : 0.55f);
     for (int i = 0; i < kMaxSections; ++i) {
         const glm::vec2 at = i < static_cast<int>(headers_.size()) ? headers_[i] + glm::vec2(0.0f, Browser() ? 0.0f : scroll_y_) : glm::vec2(0.0f);
@@ -1375,16 +1410,7 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
     view.State(bar_group_).visible = (current != nullptr || (tabbed && cursor_ < 0)) && gallery == PcGallery::None;
     if (tabbed && cursor_ < 0) {
         view.State(bar_group_).visible = false;
-        float alpha = 1.0f;
-        if (flash_animation_) {
-            for (const ui::UiaNode& node : flash_animation_->Nodes()) {
-                if (node.node != flash_node_) continue;
-                for (const ui::UiaTrack& track : node.tracks) {
-                    if (track.unit == ui::UiaAnimation::kColor) alpha = ui::UiaAnimation::Sample(track, flash_frame_).a;
-                }
-            }
-        }
-        view.State(tab_bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, alpha);
+        view.State(tab_bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, FlashAlpha(flash_frame_));
     }
     if (current && !UpdateDialogOpen()) {
         view.State(bar_group_).offset = rows_[cursor_].value + glm::vec2(0.0f, scroll_y_);
@@ -1394,25 +1420,12 @@ void PcSettingsPage::Apply(UifView& view, int language) const {
             const std::optional<glm::vec2> span = view.TextSpan(row_nodes_[cursor_].label);
             view.State(bar_group_).offset = glm::vec2(p.label.x + (span ? (span->x + span->y) * 0.5f : 8.0f), p.value.y + scroll_y_);
         }
-        float alpha = 1.0f;
-        if (flash_animation_) {
-            for (const ui::UiaNode& node : flash_animation_->Nodes()) {
-                if (node.node != flash_node_) {
-                    continue;
-                }
-                for (const ui::UiaTrack& track : node.tracks) {
-                    if (track.unit == ui::UiaAnimation::kColor) {
-                        alpha = ui::UiaAnimation::Sample(track, flash_frame_).a;
-                    }
-                }
-            }
-        }
-        view.State(bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, alpha * (current->enabled ? 1.0f : 0.4f));
+        view.State(bar_group_).color = glm::vec4(1.0f, 1.0f, 1.0f, FlashAlpha(flash_frame_) * (current->enabled ? 1.0f : 0.4f));
     }
     std::string_view note = current && !audio_entry ? ShownNote(*current) : std::string_view();
     if (tabbed && cursor_ < 0) note = source_->TabNote(source_->Tab());
-    if (DonateShown() && donate_hover_) note = "pc_note_patreon";
-    if (tabbed && update_hover_ && footer_) note = footer_->note;
+    if (DonateShown() && lit == Footer::Donate) note = "pc_note_patreon";
+    if (tabbed && lit == Footer::Update && footer_) note = footer_->note;
     if (quit_selected) note = "pc_note_quit";
     if (source_ && std::getenv("PT_AUDIT_PC_DESCRIPTIONS")) view.State(help_).description_samples = source_->DescriptionSamples();
     view.State(help_).text_box = gallery == PcGallery::None ? glm::vec4(92.0f, 540.0f, 1186.0f, 626.0f)
@@ -1527,6 +1540,7 @@ void PcSettingsPage::ScrollBy(Game& game, float dy) {
     const int n = static_cast<int>(rows_.size());
     const auto shown = [&](int i) {
         const Placed& p = rows_[i];
+        if (!RowOf(p).focusable) return false;
         const float top = p.first ? p.label.y + header_gap_ : p.label.y + row_step_ * 0.5f;
         return top + scroll_y_ <= kTop + 0.01f && RowBottom(p) + scroll_y_ >= WindowBottom() - 0.01f;
     };

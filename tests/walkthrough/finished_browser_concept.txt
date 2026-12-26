@@ -1,0 +1,5 @@
+# New Game+ 4: the concept loop picked in the loop browser goes on to the ending, and finishes nothing (finished_browser_concept_after).
+swait 300
+sexpect gameplustier 4
+sexpect night 0
+sloop 18

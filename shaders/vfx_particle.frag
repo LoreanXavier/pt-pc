@@ -52,6 +52,7 @@ const uint kLiquidHnm = 128u;
 const uint kClip = 256u;
 const uint kRain = 1024u;
 const uint kLit = 2048u;
+const uint kDaylightMote = 4096u;
 const uint kNoTexture = 0xFFFFFFFFu;
 
 const uint kBlendAlpha = 0u;
@@ -204,7 +205,18 @@ void main() {
     }
     float lit_lod = textureQueryLod(PT_TEX2D(in_info.x), base_uv).y;
     float lit_next_lod = textureQueryLod(PT_TEX2D(in_info.x), in_uv.zw).y;
-    vec4 tex = (flags & kLit) != 0u ? LitSample(in_info.x, base_uv, lit_lod) : texture(PT_TEX2D(in_info.x), base_uv);
+    vec4 tex;
+    if ((flags & kDaylightMote) != 0u) {
+        vec2 r = 2.0 * base_uv - 1.0;
+        vec2 dx = dFdx(r);
+        vec2 dy = dFdy(r);
+        float variance = 1.0 + 0.46 * (dot(dx, dx) + dot(dy, dy));
+        float rr = dot(r, r);
+        float profile = exp2(-8.0 * rr / variance) / variance;
+        tex = vec4(1.0, 1.0, 1.0, profile * (1.0 - smoothstep(0.60, 1.0, rr)));
+    } else {
+        tex = (flags & kLit) != 0u ? LitSample(in_info.x, base_uv, lit_lod) : texture(PT_TEX2D(in_info.x), base_uv);
+    }
     if ((flags & kAnimeBlend) != 0u) {
         vec4 next_tex = (flags & kLit) != 0u ? LitSample(in_info.x, in_uv.zw, lit_next_lod) : texture(PT_TEX2D(in_info.x), in_uv.zw);
         tex = mix(tex, next_tex, in_params.w);

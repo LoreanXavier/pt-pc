@@ -563,7 +563,8 @@ void SceneRenderer::RecordUpscaleMotion(gpu::CommandList& cmd, const ViewSetup& 
         draw.ids = glm::uvec4(view.index, d.material, motion_view_, sub.skinned ? d.skin_base : gpu::kInvalid);
         draw.tint = d.tint;
         const uint32_t previous_skin = sub.skinned ? d.previous_skin : gpu::kInvalid;
-        draw.aux[0] = glm::vec4(std::bit_cast<float>(d.previous_model), std::bit_cast<float>(previous_skin), std::bit_cast<float>(post_view_), 0.0f);
+        const float dyn_vb = dynamic_vb_rings_.contains(d.mesh) ? 1.0f : 0.0f;
+        draw.aux[0] = glm::vec4(std::bit_cast<float>(d.previous_model), std::bit_cast<float>(previous_skin), std::bit_cast<float>(post_view_), dyn_vb);
         PushConstants(cmd, &draw, sizeof(draw));
         cmd.DrawIndexed(sub.index_count, 1, sub.first_index, sub.vertex_offset, 0);
     }

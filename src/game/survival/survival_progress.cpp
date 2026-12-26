@@ -4,6 +4,7 @@
 #include "engine/core/log.h"
 #include "game/game.h"
 #include "game/survival/survival.h"
+#include "game/survival/survival_finish.h"
 
 namespace pt::game {
 
@@ -43,7 +44,6 @@ SurvivalNight::WeaponSpec SurvivalNight::Gun(SurvivalWeapon w) const {
         s.max_reserve = std::max(s.clip_size, static_cast<int>(std::lround(static_cast<float>(s.max_reserve) * mut.ammo_cap_mult)));
         if (w == SurvivalWeapon::Flashlight) {
             s.interval /= std::max(0.5f, mut.stun_mult);
-            s.damage *= mut.stun_mult;
         } else {
             s.damage *= mut.damage_mult;
         }
@@ -57,10 +57,11 @@ void SurvivalNight::OfferBoons() {
         const auto b = static_cast<SurvivalBoon>(i);
         if (boons_.Maxed(b)) continue;
         if (b == SurvivalBoon::IronGrip && wave_ < 6) continue;
-        if (b == SurvivalBoon::HeavyRounds || b == SurvivalBoon::FanTheHammer) {
-            if (!weapons_[static_cast<size_t>(SurvivalWeapon::Magnum)].owned) continue;
-        }
-        if ((b == SurvivalBoon::Buckshot || b == SurvivalBoon::QuickPump) && !weapons_[static_cast<size_t>(SurvivalWeapon::Shotgun)].owned) continue;
+        const auto has = [this](SurvivalWeapon w) { return weapons_[static_cast<size_t>(w)].owned; };
+        if (b == SurvivalBoon::FanTheHammer && !has(SurvivalWeapon::Magnum)) continue;
+        if (b == SurvivalBoon::HeavyRounds && !has(SurvivalWeapon::Magnum) && !has(SurvivalWeapon::Lever)) continue;
+        if (b == SurvivalBoon::Buckshot && !has(SurvivalWeapon::Shotgun) && !has(SurvivalWeapon::Double)) continue;
+        if (b == SurvivalBoon::QuickPump && !has(SurvivalWeapon::Shotgun) && !has(SurvivalWeapon::Lever)) continue;
         pool.push_back(b);
     }
     offer_count_ = 0;
@@ -136,6 +137,9 @@ void SurvivalNight::SaveCheckpoint(bool quiet) {
     c.hits = hits_;
     c.best_chain = best_chain_;
     c.run_time = run_time_;
+    c.missions = missions_done_;
+    c.bosses = bosses_down_;
+    c.paid = credits_paid_;
     game_.SurvivalProfileData().checkpoints[static_cast<size_t>(difficulty_)] = c;
     game_.MarkSurvivalProfile();
     kept_wave_ = c.wave;
@@ -180,6 +184,11 @@ void SurvivalNight::ApplyLooks(bool on) {
     metal_colours_.clear();
     torch_tint_ = glm::vec3(1.0f);
     const SurvivalProfile& profile = game_.SurvivalProfileData();
+    if (on) {
+        for (size_t w = 1; w < models_.guns.size(); ++w) {
+            for (const auto& sm : models_.guns[w].skin_materials) PrepareFinish(sm.surface, profile.EquippedSkin(static_cast<int>(w)));
+        }
+    }
     for (size_t w = 1; w < models_.guns.size(); ++w) {
         const int skin_id = on ? profile.EquippedSkin(static_cast<int>(w)) : 0;
         ApplyWeaponSkin(table, models_.guns[w], skin_id);
@@ -211,6 +220,10 @@ void SurvivalNight::LoadCheckpoint(const SurvivalCheckpoint& c) {
     hits_ = c.hits;
     best_chain_ = c.best_chain;
     run_time_ = c.run_time;
+    missions_done_ = c.missions;
+    bosses_down_ = c.bosses;
+    waves_cleared_ = wave_;
+    credits_paid_ = c.paid >= 0 ? c.paid : RunCredits();
     lamps_out_ = SurvivalLampsOut(wave_ + 1);
     north_end_ = NorthEndOf(SurvivalNightOf(wave_ + 1));
     night_door_ = SurvivalNightOf(wave_ + 1) >= 4 ? 1.0f : 0.0f;
@@ -236,17 +249,31 @@ void SurvivalNight::LoadCheckpoint(const SurvivalCheckpoint& c) {
     LogInfo("survival: taken up at wave {} ({} boons, score {})", c.wave, boons_.Taken(), score_);
 }
 
+int SurvivalNight::RunCredits() const {
+    SurvivalPayoutInput in;
+    in.waves_cleared = waves_cleared_;
+    in.kills = kills_;
+    in.headshots = headshots_;
+    in.best_chain = best_chain_;
+    in.missions_done = missions_done_;
+    in.bosses_down = bosses_down_;
+    in.difficulty = static_cast<int>(difficulty_);
+    in.daily = start_ == SurvivalStart::Daily;
+    in.daily_mutator = daily_mutator_;
+    return ComputeSurvivalCredits(in).total;
+}
+
 void SurvivalNight::KeepRecord() {
     if (wave_ <= 0) return;
     SurvivalProfile& p = game_.SurvivalProfileData();
     bool changed = false;
     if (start_ == SurvivalStart::Daily) {
-        const int today = SurvivalToday();
-        if (p.daily_date != today) {
+        const int today = daily_date_;
+        if (p.daily_date < today) {
             p.daily_date = today;
             p.daily_wave = p.daily_score = 0;
         }
-        if (wave_ > p.daily_wave || score_ > p.daily_score) {
+        if (p.daily_date == today && (wave_ > p.daily_wave || score_ > p.daily_score)) {
             p.daily_wave = std::max(p.daily_wave, wave_);
             p.daily_score = std::max(p.daily_score, score_);
             changed = true;
@@ -255,34 +282,31 @@ void SurvivalNight::KeepRecord() {
         p.best_score[static_cast<size_t>(difficulty_)] = score_;
         changed = true;
     }
-    if (!credits_paid_) {
-        credits_paid_ = true;
-        const int cleared = phase_ == SurvivalPhase::Dead ? std::max(0, wave_ - 1) : wave_;
+    const int worth = RunCredits();
+    const int fresh = std::max(0, worth - credits_paid_);
+    int bonus = 0;
+    if (daily_goal_fresh_) {
         SurvivalPayoutInput in;
-        in.waves_cleared = cleared;
-        in.kills = kills_;
-        in.headshots = headshots_;
-        in.best_chain = best_chain_;
-        in.missions_done = missions_done_;
-        in.bosses_down = bosses_down_;
-        in.difficulty = static_cast<int>(difficulty_);
-        in.daily = start_ == SurvivalStart::Daily;
-        in.daily_mutator = daily_mutator_;
-        in.daily_goal_fresh = daily_goal_fresh_;
+        in.daily = true;
+        in.daily_goal_fresh = true;
         in.daily_streak = p.daily_streak;
-        const SurvivalPayout payout = ComputeSurvivalCredits(in);
-        last_payout_total_ = payout.total;
-        last_payout_daily_ = payout.daily_bonus;
-        if (payout.total > 0) {
-            p.credits += payout.total;
-            changed = true;
-        }
-        hud_.end_credits_earned = payout.total;
-        hud_.end_credits_total = p.credits;
-        hud_.end_daily_bonus = payout.daily_bonus;
-        LogInfo("survival: run payout +${} (waves {}, combat {}, x{:.2f}, daily bonus +${}) -> total ${}",
-                payout.total, payout.wave_credits, payout.combat_credits, payout.multiplier, payout.daily_bonus, p.credits);
+        bonus = ComputeSurvivalCredits(in).daily_bonus;
+        daily_goal_fresh_ = false;
     }
+    credits_paid_ = std::max(credits_paid_, worth);
+    credits_earned_ += fresh + bonus;
+    if (fresh + bonus > 0) {
+        p.credits += fresh + bonus;
+        changed = true;
+    }
+    if (SurvivalCheckpoint& kept = p.checkpoints[static_cast<size_t>(difficulty_)]; start_ != SurvivalStart::Daily && kept_wave_ > 0 && kept.wave == kept_wave_) {
+        kept.paid = credits_paid_;
+        changed = true;
+    }
+    hud_.end_credits_earned = credits_earned_;
+    hud_.end_credits_total = p.credits;
+    hud_.end_daily_bonus += bonus;
+    LogInfo("survival: run payout +${} (waves {}, worth ${} in all, daily bonus +${}) -> total ${}", fresh + bonus, waves_cleared_, worth, bonus, p.credits);
     if (changed) game_.MarkSurvivalProfile();
 }
 

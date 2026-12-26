@@ -93,8 +93,7 @@ target, as elsewhere.
 
 makes `dist/P.T. PC Port.app` (MoltenVK in `Contents/Frameworks`, the shaders, fonts, voice runtime and texture tools in
 `Contents/Resources`, where `SDL_GetBasePath()` points in a bundle), signs every binary in it ad hoc and zips it with
-`ditto`. `--exe build/macos/pt_release` packages the release game; with `--game <folder>` the bundled game also shoots
-the loop browser's previews, as tools/package.py does.
+`ditto`. `--exe build/macos/pt_release` packages the release game.
 
 ## Releases
 
@@ -102,8 +101,7 @@ the loop browser's previews, as tools/package.py does.
 Intel runner (`macos-15-intel`, x86_64): each builds `pt` and `pt_release` at the release's version natively and makes the
 app with `tools/macos/make_app.py`. A last job attaches `P.T.PC.Port-macOS-arm64.zip` and `P.T.PC.Port-macOS-x64.zip` to the
 release. The game discovers these assets directly through the GitHub Releases API (docs/updates.md). Started by hand
-(Actions > macOS > Run workflow) it leaves both zips as workflow artifacts, for a test. Without game files on the runner the
-zips have no loop browser previews; the game shoots them at the browser's first use. GitHub retires its Intel runners in
+(Actions > macOS > Run workflow) it leaves both zips as workflow artifacts, for a test. GitHub retires its Intel runners in
 2027; after that the Intel app needs another Intel Mac or a `CMAKE_OSX_ARCHITECTURES=x86_64` cross build on the arm64 runner
 (not tried).
 

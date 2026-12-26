@@ -43,6 +43,7 @@
 #include "game/stage_manager.h"
 #include "game/survival/survival.h"
 #include "game/survival/street_house.h"
+#include "game/concept_loop.h"
 #include "game/trap_system.h"
 
 namespace pt::audio {
@@ -172,6 +173,8 @@ public:
         if (!on && !street_walk_) ResetStreetSprint();
     }
     bool HouseSprintEnabled() const { return house_sprint_; }
+    void SetReducedFlashing(bool on) { reduced_flashing_ = on; }
+    bool ReducedFlashing() const { return reduced_flashing_; }
     float FovOffsetNow() const;
     Camera PlayerViewCamera() const;
     float ThirdPersonWeight() const { return third_person_weight_; }
@@ -307,6 +310,24 @@ public:
     bool NightDoorPending() const { return browse_night_door_; }
     bool OpenNightDoor();
     bool OpenNightExit();
+    static constexpr int kTierConcept = 3;
+    void SetConceptContentDir(const std::filesystem::path& dir);
+    bool ConceptAvailable() const { return concept_ && concept_->Available(); }
+    bool ConceptActive() const { return concept_ && concept_->Active(); }
+    ConceptLoop* Concept() { return concept_.get(); }
+    const ConceptLoop* Concept() const { return concept_.get(); }
+    bool OpenConceptExit();
+    bool ConsumePendingConceptExit();
+    void ConceptBeginPreload();
+    bool ConceptStepPreload(double budget_ms = 8.0);
+    bool StartConceptLoop(bool from_ng3_door);
+    void StopConceptLoop();
+    void UpdateConceptLoop(float dt);
+    void FinishConceptLoop();
+    void SetConceptFromNg3(bool from_ng3) { concept_from_ng3_ = from_ng3; }
+    bool ConceptFromNg3() const { return concept_from_ng3_; }
+    bool ConceptSeen() const { return concept_seen_; }
+    bool ConceptCompleted() const { return concept_completed_; }
     bool LoopReloadPending() const { return loop_reload_pending_; }
     bool ApplyBrowseReload();
     void OnBrowseFloorEntered();
@@ -334,6 +355,9 @@ public:
     void RequestSurvivalHub() { survival_hub_request_ = true; }
     void AnswerStreetOffer(bool walk);
     void UpdateStreetOffer();
+    bool OfferGamePlus();
+    bool GamePlusOfferPending() const { return game_plus_offer_; }
+    void AnswerGamePlusOffer(bool on);
     void StartPortCredits();
     bool UpdatePortCredits(float dt);
     void SkipPortCredits();
@@ -344,6 +368,7 @@ public:
     void LeaveStreetWalk();
     void EndStreetWalk();
     void UpdateStreetSprint(float dt, const InputState& input);
+    void ApplySprint(float dt, bool sprinting, const char* source);
     void ResetStreetSprint();
     float StreetRunWeight() const;
     static constexpr int kTierSurvival = 4;
@@ -660,6 +685,7 @@ private:
     bool street_walk_ = false;
     bool street_pending_ = false;
     bool house_sprint_ = false;
+    bool reduced_flashing_ = false;
     bool street_sprinting_ = false;
     float street_speed_ = 1.0f;
     float street_bob_phase_ = 0.0f;
@@ -668,6 +694,7 @@ private:
     int street_bob_steps_ = 0;
     enum class StreetOffer { None, Asking, Walk, Restart };
     StreetOffer street_offer_ = StreetOffer::None;
+    bool game_plus_offer_ = false;
     bool menu_close_request_ = false;
     bool survival_hub_request_ = false;
     float port_credits_time_ = -1.0f;
@@ -676,6 +703,11 @@ private:
     float street_safe_wait_ = 0.0f;
     uint32_t street_rain_ = 0;
     std::unique_ptr<SurvivalNight> survival_;
+    std::unique_ptr<ConceptLoop> concept_;
+    bool concept_seen_ = false;
+    bool concept_completed_ = false;
+    bool concept_from_ng3_ = false;
+    float concept_exit_wait_ = -1.0f;
     bool survival_requested_ = false;
     std::unique_ptr<StreetHouse> house_;
     int ending_tier_ = -1;

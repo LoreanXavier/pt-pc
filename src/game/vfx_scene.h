@@ -100,6 +100,7 @@ private:
     void SyncDemos(Game& game);
     void SyncGimmicks(Game& game);
     void SyncTest(Game& game);
+    void SyncConcept(Game& game);
     glm::vec3 Wind(Game& game) const;
     void LoadGimmickParts(Game& game, size_t index, const std::string& parts);
     bool PartMatrix(Game& game, size_t index, const PartConnection& c, glm::mat4& out) const;
@@ -113,6 +114,7 @@ private:
     std::vector<std::string> preload_;
     bool reader_set_ = false;
     bool test_spawned_ = false;
+    bool concept_dust_ = false;
     uint64_t logged_frame_ = 0;
     vfx::RenderList render_list_;
     double preload_ms_ = 0.0;

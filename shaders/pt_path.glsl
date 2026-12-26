@@ -132,7 +132,15 @@ bool PtCasterOpaque(uint record, uint primitive, vec2 bary, float u) {
     }
     Material m = materials[r.material];
     float reference = (m.flags & MAT_ALPHA_DITHER) != 0u ? (1.0 + 126.0 * u) / 255.0 : 64.0 / 255.0;
-    return textureLod(PT_TEX2D(m.albedo), PtCasterUV(record, primitive, bary), 0.0).a >= max(m.params.x, 0.0) * reference;
+    if ((m.flags & MAT_CONCEPT_PROP) != 0u) {
+        uint cp = uint(m.params.w + 0.5);
+        if (cp == 2u) {
+            reference = (m.flags & MAT_ALPHA_DITHER) != 0u ? (2.0 + 252.0 * u) / 255.0 : 64.0 / 255.0;
+        } else if (cp == 4u) {
+            reference = (m.flags & MAT_ALPHA_DITHER) != 0u ? (2.0 + 252.0 * u) / 255.0 : 1.0;
+        }
+    }
+    return ConceptAlphaValue(m, textureLod(PT_TEX2D(m.albedo), PtCasterUV(record, primitive, bary), 0.0).a) >= max(m.params.x, 0.0) * reference;
 }
 
 float PtCasterShadowTransmission(uint record, uint primitive, vec2 bary, Light l, float strength) {

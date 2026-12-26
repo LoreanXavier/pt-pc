@@ -1,0 +1,19 @@
+# The loop browser's concept entry opens for a profile that finished New Game+ 3 before the loop existed; its pick starts the loop.
+swait 300
+sexpect unlocked 17 1
+sexpect unlocked 18 1
+sui menu pc
+swait 150
+sui menukey tabprev
+swait 40
+sexpect pctab pc_extras 0
+sui menukey accept
+swait 60
+sexpect pcenabled pc_loop_concept 1
+sui pcfocus pc_loop_concept
+swait 10
+sexpect pcrow pc_loop_concept
+sui menukey accept
+sstep 36
+swait 60
+slog

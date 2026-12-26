@@ -227,6 +227,7 @@ bool ProbeD3D12(std::string& reason) {
 #include "engine/voice/microphone.h"
 #include "engine/voice/voice_recognizer.h"
 #include "game/archive.h"
+#include "game/survival/survival_finish.h"
 #include "game/survival/street_city.h"
 #include "game/support_link.h"
 #include "game/controller_speaker_events.h"
@@ -317,6 +318,7 @@ struct Options {
     std::optional<pt::PromptStyle> forced_prompts;
     std::filesystem::path mods_dir;
     bool no_mods = false;
+    std::filesystem::path concept_dir;
     bool no_update_check = false;
     std::string fake_update;
     bool update_now = false;
@@ -371,6 +373,7 @@ constexpr OptionSpec kOptionSpecs[] = {
     {"--input", 1, "<\"frame command args; ...\"> scripted input inline"},
     {"--lua", 1, "<frame:code> run Lua at a frame"},
     {"--start-floor", 1, "<fNNN> start on a floor"},
+    {"--concept-dir", 1, "<dir> local Concept Movie content directory"},
     {"--street-offer", 1, "<walk|restart|never> answer to the street offer"},
     {"--release-locks", 0, "the release build's loop browser locks"},
     {"--third-person", 0, "the experimental third person view on (Extras; pt.ini is not changed)"},
@@ -494,6 +497,8 @@ Options ParseOptions(int argc, char** argv) {
             options.lua_snippets.push_back(argv[++i]);
         } else if (arg == "--start-floor" && has_value) {
             options.start_floor = argv[++i];
+        } else if (arg == "--concept-dir" && has_value) {
+            options.concept_dir = pt::os::PathFromUtf8(argv[++i]);
         } else if (arg == "--street-offer" && has_value) {
             const std::string answer = argv[++i];
             options.street_offer = answer == "walk" ? 1 : answer == "restart" ? 2 : answer == "never" ? -1 : 0;
@@ -1350,6 +1355,11 @@ struct TickState {
         lights.handy_mask_roll = game.HandyMaskRoll();
         lights.handy_pickup_roll = game.HandyPickupMaskRoll();
         lights.demo_lights = game.Demos().Lights();
+        lights.concept_scene = {};
+        if (game.ConceptActive()) {
+            game.Concept()->ApplyLighting(lights.concept_scene);
+            lights.concept_scene.valid = true;
+        }
         vfx.SnapshotWorlds();
         items.clear();
         index.clear();
@@ -2360,11 +2370,10 @@ void ApplyPhotoLens(const pt::game::PhotoSettings& photo, const pt::game::Game& 
 struct LoopPreviewPose {
     std::string_view lines;
 };
-constexpr int kLoopPreviewVersion = 5;
 constexpr uint32_t kLoopPreviewSeed = 2014;
 constexpr int kLoopPreviewBugScreen = 1;
 constexpr int kLoopPreviewF160Roll = 1;
-constexpr std::array<LoopPreviewPose, 18> kLoopPreviewPoses{{
+constexpr std::array<LoopPreviewPose, 19> kLoopPreviewPoses{{
     {"sstep 15|sfree|sfade|sat f000 1|swait 30|sphoto 2|swait 2|sphotoset 50 0 0 0 0 3 1|swait 2|sphotocam -0.5 0.1 -1.6 -0.3 0 3|swait 3"},
     {"gfile 0 -1.4 6.5 600|gfile -1.0 -1.4 7.5 600|gfile -6.8 -1.4 7.5 600|fent shsb_radi001_0000|swait 30|sphoto 2|swait 2|"
      "sphotoset 40 0 0 0 0 2 0|swait 2|sphotofile -7.9 0.05 7.35 -8.79 -0.35 6.40|swait 3"},
@@ -2386,7 +2395,7 @@ constexpr std::array<LoopPreviewPose, 18> kLoopPreviewPoses{{
     {"gfile 0 -1.4 6.5 600|gfile -1.0 -1.4 7.5 600|srate 1|gfile -4.6 -1.4 7.5 600|sdframe gc_p04_120 133 900|sphoto 2|swait 2|"
      "sphotoset 50 0 0 0 0 3 0|swait 2|sphotofile -6.6 -0.6 7.5 -7.9 -0.6 8.8|swait 3"},
     {"gfile 0 -1.4 6.5 600|gfile -1.0 -1.4 7.5 600|gfile -6.3 -1.4 7.5 600|ffile -8.1 1.6 7.9|swait 60|sphoto 2|swait 2|"
-     "sphotoset 40 0 0 0 0 2 0|swait 2|sphotofile -6.6 -0.6 7.4 -8.1 1.6 7.9|swait 3"},
+     "sphotoset 40 0 0 0 0 4 0|swait 2|sphotofile -6.6 -0.6 7.4 -8.1 1.6 7.9|swait 3"},
     {"gfile 0 -1.4 6.5 600|gfile 0 -1.4 7.3 600|fent shsb_labl001_hhhh001_0000|swait 60|sphoto 2|swait 2|sphotoset 30 0 0 0 0 2 0|"
      "swait 2|sphotofile 0.45 -0.05 7.5 0.97 -0.1 6.3|swait 3"},
     {"gfile 0 -1.4 6.5 600|gfile -1.0 -1.4 7.5 600|ffile -8 0.5 7.5|swait 30|sphoto 2|swait 2|sphotoset 50 0 0 0 0 2 0|swait 2|"
@@ -2400,6 +2409,7 @@ constexpr std::array<LoopPreviewPose, 18> kLoopPreviewPoses{{
      "sphotocam -0.45 0.2 -1.3 -0.2 0 1.5|swait 3"},
     {"srate 1|sstep 28|sdframe gc_p06_010_final 5760|sfade 600|srate 20"},
     {"sstep 31|swait 150|sfade 600|sphoto 2|swait 2|sphotoset 50 0 0 0 0 0 1|swait 2|sphotocam 0.0 0.05 -2.2 -0.1 0 4|swait 3"},
+    {"sstep 36|swait 20|sconcept_state seg1_ball 1.5|sconcept_cam 0.15 1.15 3.6 -0.8 0.9 6.6 50 0|swait 3"},
 }};
 
 std::string LoopPreviewRoute(const std::filesystem::path& dir, const std::vector<int>& loops) {
@@ -2435,9 +2445,14 @@ void SetUpLoopPreviewRun(Options& options) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     std::vector<int> all;
-    for (int i = 0; i < static_cast<int>(pt::game::kBrowseLoops.size()); ++i) all.push_back(i);
+    for (int i = 0; i < static_cast<int>(pt::game::kBrowseLoops.size()); ++i) {
+        if (i == pt::game::kBrowseConcept &&
+            !pt::game::ConceptContentReady(pt::game::ResolveConceptContentDir(options.concept_dir))) {
+            continue;
+        }
+        all.push_back(i);
+    }
     std::ofstream(dir / "capture.txt") << LoopPreviewRoute(dir, all);
-    std::ofstream(dir / "version.txt") << kLoopPreviewVersion << "\n";
     pt::SaveAppSettings(dir / "preview.ini", pt::AppSettings{});
     options.headless = true;
     options.no_save = true;
@@ -2925,17 +2940,13 @@ public:
         if (page_ == kArchiveListPage) return ArchiveListSections();
         if (page_ == kLoopPage) {
             pt::game::PcSettingSection loops{"pc_loop_choose", 0, {}};
-            const bool generating = PreviewsGenerating();
-            const auto preview_dir = PreviewDirectory();
             for (int i = 0; i < static_cast<int>(pt::game::kBrowseLoops.size()); ++i) {
-                std::error_code ec;
-                const bool missing = !std::filesystem::exists(preview_dir / std::format("loop-{}.png", i), ec);
-                const bool unlocked = LoopUnlocked(i);
+                const bool unlocked = LoopUnlocked(i) && (i != pt::game::kBrowseConcept || game_.ConceptAvailable());
                 const char* note = !unlocked                          ? "pc_note_loop_locked"
-                                   : generating && missing             ? "pc_note_loop_generating"
                                    : i == 0                            ? "pc_note_loop_opening"
                                    : i == pt::game::kBrowseEnding      ? "pc_note_loop_ending"
                                    : i == pt::game::kBrowseStreet      ? "pc_note_loop_street"
+                                   : i == pt::game::kBrowseConcept     ? "pc_note_loop_concept"
                                                                        : "pc_note_loop_hallway";
                 auto row = Row(kLoopFirst + i, std::string(pt::game::kBrowseLoops[i].label), {""}, 0, note);
                 row.link = true;
@@ -2981,10 +2992,8 @@ public:
                 const int today_date = pt::game::SurvivalToday();
                 const bool today = profile.daily_date == today_date;
                 const pt::game::DailyMutatorDef& mut = pt::game::DailyMutatorForDate(today_date);
-                const char arg = pt::game::kPcNoteArgument;
                 const std::string val = today && profile.daily_wave > 0 ? std::format("Wave {}", profile.daily_wave) : std::string(mut.name_key);
-                const std::string note = std::format("pc_note_survival_daily_mut{}{}{}{}{}{}{}{}", arg, mut.name_key, arg, mut.note_key, arg,
-                                                     profile.daily_wins, arg, profile.daily_streak);
+                const std::string note = DailyBonusNote(profile);
                 auto row = Row(kNightDaily, "pc_survival_daily", {val}, 0, note);
                 row.link = true;
                 runs.rows.push_back(std::move(row));
@@ -3038,6 +3047,16 @@ public:
             street.rows.push_back(std::move(restart));
             return {std::move(street)};
         }
+        if (page_ == kGamePlusPage) {
+            pt::game::PcSettingSection question{"pc_game_plus", 0, {}};
+            auto yes = Row(kGamePlusYes, "pc_game_plus_yes", {""}, 0, "pc_note_game_plus");
+            yes.link = true;
+            question.rows.push_back(std::move(yes));
+            auto later = Row(kGamePlusLater, "pc_update_no", {""}, 0, "pc_note_game_plus");
+            later.link = true;
+            question.rows.push_back(std::move(later));
+            return {std::move(question)};
+        }
         if (page_ == kExtrasPage) {
             pt::game::PcSettingSection extras{"pc_extras", 0, {}};
             if (game_.StreetWalkActive()) {
@@ -3058,13 +3077,13 @@ public:
             auto archive = Row(kArchive, "pc_archive", {"pc_graphics_value"}, 0, locked ? "pc_note_archive_gate" : "pc_note_archive");
             archive.link = true;
             extras.rows.push_back(std::move(archive));
-            const int ng_done = game_.NightUnlocked()
-                                    ? pt::game::Game::kTierSurvival
-                                    : std::clamp(static_cast<int>(game_.Finishes()) - 1, 0, pt::game::Game::kTierSurvival - 1);
+            const bool ng_finished = game_.NightUnlocked();
+            const std::string ng_run = std::format("{}/{}", std::min(static_cast<int>(game_.Finishes()), pt::game::Game::kTierSurvival),
+                                                   pt::game::Game::kTierSurvival);
             if (!game_.SurvivalActive()) {
                 const bool available = game_.SurvivalAvailable();
                 auto night = Row(kLoopNight, "pc_survival",
-                                 {available ? std::string("pc_graphics_value") : std::format("NG+ {}/{}", ng_done, pt::game::Game::kTierSurvival)}, 0,
+                                 {available ? std::string("pc_graphics_value") : "NG+ " + ng_run}, 0,
                                  available ? "pc_note_loop_survival" : "pc_survival_locked_ng4");
                 night.link = true;
                 night.enabled = available;
@@ -3083,8 +3102,8 @@ public:
             if (game_.GamePlus()) {
                 extras.rows.push_back(Row(kGamePlus, "pc_game_plus", OffOn(), app_.settings.game.game_plus ? 1 : 0, "pc_note_game_plus"));
             }
-            auto ng_state = Row(kNgPlusState, "pc_ng_plus_state",
-                                {std::format("{}/{}", ng_done, pt::game::Game::kTierSurvival)}, 0, "pc_note_ng_plus_state");
+            auto ng_state = Row(kNgPlusState, "pc_ng_plus_state", {ng_finished ? std::string("pc_ng_plus_finished") : ng_run}, 0,
+                                ng_finished ? "pc_note_ng_plus_finished" : "pc_note_ng_plus_state");
             ng_state.wrap = false;
             extras.rows.push_back(std::move(ng_state));
             extras.rows.push_back(Row(kSpeedrun, "pc_speedrun", {"pc_off", "pc_speedrun_real_time", "pc_speedrun_game_time"},
@@ -3132,7 +3151,12 @@ public:
                                       {"pc_off", "pc_subtitle_bg_subtle", "pc_subtitle_bg_dark"},
                                       std::clamp(a.subtitle_bg, 0, 2), "pc_note_subtitle_bg"));
             access.rows.push_back(Row(kReducedFlashing, "pc_reduced_flashing", OffOn(), a.reduced_flashing ? 1 : 0, "pc_note_reduced_flashing"));
-            access.rows.push_back(Row(kHouseSprint, "pc_house_sprint", OffOn(), a.house_sprint ? 1 : 0, "pc_note_house_sprint"));
+            if (game_.ConceptActive()) {
+                access.rows.push_back(Row(kHouseSprint, "pc_house_sprint", {"pc_prompt_auto"}, 0, "pc_note_house_sprint"));
+                access.rows.back().LockForScene();
+            } else {
+                access.rows.push_back(Row(kHouseSprint, "pc_house_sprint", OffOn(), a.house_sprint ? 1 : 0, "pc_note_house_sprint"));
+            }
             access.rows.push_back(Row(kSprintMode, "pc_sprint_mode", {"pc_input_hold", "pc_input_toggle"}, a.sprint_toggle ? 1 : 0, "pc_note_sprint_mode"));
             access.rows.push_back(Row(kZoomMode, "pc_zoom_mode", {"pc_input_hold", "pc_input_toggle"}, a.zoom_toggle ? 1 : 0, "pc_note_zoom_mode"));
             access.rows.push_back(Row(kFpsCounter, "pc_fps_counter", OffOn(), a.fps_counter ? 1 : 0, "pc_note_fps_counter"));
@@ -3939,6 +3963,7 @@ public:
         if (at != generators.end()) Set(kFrameGeneration, static_cast<int>(at - generators.begin()));
     }
     void Set(int id, int value) override {
+        if (game_.ConceptActive() && (id == kHouseSprint || id == kLetterbox)) return;
         pt::AppSettings& s = app_.settings;
         pt::UpscaleSettings& u = app_.scene.upscale;
         if (id == kCrossPreset) {
@@ -4286,6 +4311,7 @@ public:
             break;
         case kReducedFlashing:
             s.accessibility.reduced_flashing = value == 1;
+            game_.SetReducedFlashing(s.accessibility.reduced_flashing);
             break;
         case kHouseSprint:
             s.accessibility.house_sprint = value == 1;
@@ -4433,6 +4459,7 @@ public:
         case kKeyBindingsPage:return "pc_key_bindings";
         case kStreetPage:return game_.SpeedrunResultsPending() ? "pc_speedrun_results" : "pc_street_title";
         case kUpdatePage:return "pc_update_title";
+        case kGamePlusPage:return "pc_game_plus";
         case kGraphicsPage:return "pc_graphics";
         case kLightingPage:return "pc_graphics_lighting";
         case kTexturesPage:return "pc_section_textures";
@@ -4607,6 +4634,7 @@ public:
             return update_question_text_;
         }
         if (page_ == kSurvivalPromoPage) return "pc_survival_promo_question";
+        if (page_ == kGamePlusPage) return "pc_game_plus_question";
         return page_ == kStreetPage && !game_.SpeedrunResultsPending() ? "pc_street_question" : std::string_view();
     }
     mutable std::string update_question_text_;
@@ -4654,7 +4682,7 @@ public:
     std::string PreviewFile(int id) const override {
         const int index = id == kLoopNight ? pt::game::kBrowseStreet : id - kLoopFirst;
         return IsLoopBrowser() && index >= 0 && index < kLoopCount && LoopUnlocked(index) ?
-            pt::os::PathToUtf8((PreviewDirectory() / std::format("loop-{}.png", index))) : std::string();
+            pt::os::PathToUtf8((pt::ExecutableDir() / "loop-previews" / std::format("loop-{}.png", index))) : std::string();
     }
 
     void Activate(int id) override {
@@ -4680,7 +4708,7 @@ public:
         }
         if (id == kLoopBrowser) {
             page_ = kLoopPage;
-            GeneratePreviews();
+            RemoveOldPreviews();
             if (game_.SurvivalAvailable() && !app_.options.vr) SurvivalVisions().Update(app_.options);
         }
         if (id == kExtras) page_ = kExtrasPage;
@@ -4856,6 +4884,12 @@ public:
         }
         if (id == kRunMenu) game_.AnswerSpeedrunMenu();
         if (id == kStreetRestart) game_.AnswerStreetOffer(false);
+        if (id == kGamePlusYes) {
+            app_.settings.game.game_plus = true;
+            Save();
+            game_.AnswerGamePlusOffer(true);
+        }
+        if (id == kGamePlusLater) game_.AnswerGamePlusOffer(false);
         if (id == kStreetLeave) app_.extras_request = 3;
         if (id == kLoopLock) {
             game_.SetBrowseUnlocks(0, false);
@@ -5038,7 +5072,7 @@ public:
     void Opened() override {
         return_to_options_ = false;
         close_to_game_ = false;
-        page_ = game_.StreetOfferPending() ? kStreetPage : app_.update_question ? kUpdatePage : last_tab_;
+        page_ = game_.StreetOfferPending() ? kStreetPage : game_.GamePlusOfferPending() ? kGamePlusPage : app_.update_question ? kUpdatePage : last_tab_;
         if (std::exchange(crosshair_direct_, false) && page_ == last_tab_) {
             crosshair_from_ = -1;
             page_ = kCrosshairPage;
@@ -5073,6 +5107,8 @@ public:
         StopVoice();
         StopMusic();
         if (game_.StreetOfferPending()) game_.AnswerStreetOffer(false);
+        if (game_.GamePlusOfferPending()) game_.AnswerGamePlusOffer(false);
+        game_.TakeMenuCloseRequest();
         if (app_.update_question) {
             app_.update_question = false;
             if (page_ == kUpdatePage) page_ = last_tab_;
@@ -5094,6 +5130,12 @@ public:
             return false;
         }
         StopVoice();
+        const int no = page_ == kStreetPage && game_.StreetOfferPending() && !game_.SpeedrunResultsPending() ? kStreetRestart
+                       : page_ == kGamePlusPage ? kGamePlusLater : page_ == kUpdatePage ? kUpdateLater : -1;
+        if (no >= 0) {
+            Activate(no);
+            return true;
+        }
         if (page_ == kKeyBindingsPage) {
             if (rebind_row_ >= 0) {
                 rebind_row_ = -1;
@@ -5220,7 +5262,7 @@ private:
         kBloom,kFlareStrength,kLensGhosts,kDepthOfField,kMotionBlur,kMotionBlurStrength,kFilmGrain,kFilmGrainType,kClarity,kLensDistortion,kLetterbox,
         kMods,
         kLoopBrowser, kExtras, kFreecam, kPhotoMode, kStreetWalk, kStreetRestart, kStreetLeave, kStreetSurvival, kSurvival, kLoopNight,
-        kNightNormal, kNightHard, kNightNightmare, kNightInsanity, kNightDaily, kNightContinueNormal, kNightContinueHard, kNightContinueNightmare, kNightContinueInsanity, kNightFinish, kNightTorch, kNightArmory, kPromoPlay, kPromoLater, kArmoryBalance, kArmoryWeapon, kArmoryFilter, kArmorySkin, kArmoryAction, kArmoryApplyAll, kArmoryReload, kArmoryTorch, kArmoryTorchAction, kLoopLock, kThirdPerson, kVhs, kGamePlus, kNgPlusState, kSpeedrun, kLiveSplit, kRunMenu, kRunReal, kRunGame, kRunBest,
+        kNightNormal, kNightHard, kNightNightmare, kNightInsanity, kNightDaily, kNightContinueNormal, kNightContinueHard, kNightContinueNightmare, kNightContinueInsanity, kNightFinish, kNightTorch, kNightArmory, kPromoPlay, kPromoLater, kArmoryBalance, kArmoryWeapon, kArmoryFilter, kArmorySkin, kArmoryAction, kArmoryApplyAll, kArmoryReload, kArmoryTorch, kArmoryTorchAction, kLoopLock, kThirdPerson, kVhs, kGamePlus, kGamePlusYes, kGamePlusLater, kNgPlusState, kSpeedrun, kLiveSplit, kRunMenu, kRunReal, kRunGame, kRunBest,
         kArchive, kArchiveLock,
         kVr, kVrMode, kVrFlashlight, kVrTurn, kVrHeight, kVrWorldScale,
         kAccessibility, kSoundCaptions, kSubtitleSize, kSubtitleBg, kReducedFlashing, kHouseSprint, kSprintMode, kZoomMode, kFpsCounter, kSupportPrompts, kGyro, kGyroSensitivity, kGyroCalibrate, kFieldOfView,
@@ -5497,64 +5539,13 @@ private:
         if (!sound || !sound->Ready()) return 0.0f;
         return static_cast<float>(sound->System().RenderedFrames() - voice_start_) / 48000.0f;
     }
-    static constexpr int kPreviewVersion = kLoopPreviewVersion;
     static constexpr int kLoopCount = static_cast<int>(pt::game::kBrowseLoops.size());
     bool LoopUnlocked(int index) const { return game_.BrowseUnlocked(index); }
-    static std::filesystem::path BundledPreviewDirectory() {
-        static const std::filesystem::path bundled = [] {
-            const std::filesystem::path directory = pt::ExecutableDir() / "loop-previews";
-            std::error_code ec;
-            int version = 0;
-            if (!directory.empty()) std::ifstream(directory / "version.txt") >> version;
-            return version == kPreviewVersion && std::filesystem::exists(directory / "loop-0.png", ec) ? directory : std::filesystem::path();
-        }();
-        return bundled;
-    }
-    static std::filesystem::path PreviewDirectory() {
-        if (auto bundled = BundledPreviewDirectory(); !bundled.empty()) return bundled;
-        return UserDataDir() / std::format("loop-previews-v{}", kPreviewVersion);
-    }
-    bool PreviewsGenerating() {
-        if (!preview_process_.Started()) return false;
-        int code = 0;
-        if (preview_process_.Running(&code)) return true;
-        pt::LogInfo("loop browser: preview generation finished (exit {})", code);
-        if (preview_runs_ < 2) {
-            preview_started_ = false;
-            GeneratePreviews();
-            return preview_process_.Started();
-        }
-        return false;
-    }
-    void GeneratePreviews() {
-        if (preview_started_ || preview_runs_ >= 2 || app_.options.headless || !BundledPreviewDirectory().empty()) return;
-        const auto dir = PreviewDirectory();
-        if (dir.empty()) return;
+    static void RemoveOldPreviews() {
         std::error_code ec;
-        std::filesystem::remove_all(dir.parent_path() / "loop-previews", ec);
-        for (int v = 2; v < kPreviewVersion; ++v) std::filesystem::remove_all(dir.parent_path() / std::format("loop-previews-v{}", v), ec);
-        std::filesystem::create_directories(dir, ec);
-        if (ec) return;
-        std::vector<int> missing;
-        for (int i = 0; i < kLoopCount; ++i) {
-            if (!std::filesystem::exists(dir / std::format("loop-{}.png", i), ec)) missing.push_back(i);
-        }
-        if (missing.empty()) return;
-        std::ofstream(dir / "capture.txt") << LoopPreviewRoute(dir, missing);
-        pt::SaveAppSettings(dir / "preview.ini", pt::AppSettings{});
-        const auto exe = GameExecutable();
-        std::vector<std::string> args{"--headless", "--no-save", "--audio-offline", "--game", pt::os::PathToUtf8(app_.options.game_dir),
-            "--frames", "120000", "--demo-rate", "20", "--street-offer", "never", "--seed", std::to_string(kLoopPreviewSeed),
-            "--bug-screen", std::to_string(kLoopPreviewBugScreen), "--f160-light", std::to_string(kLoopPreviewF160Roll), "--shot-warmup", "30", "--shot-settle", "--width", "640", "--height", "360", "--input-script", pt::os::PathToUtf8((dir/"capture.txt")),
-            "--settings", pt::os::PathToUtf8((dir/"preview.ini")), "--log", pt::os::PathToUtf8((dir/"capture.log"))};
-        preview_started_ = preview_process_.Start(exe, args, pt::ExecutableDir());
-        if (preview_started_) ++preview_runs_;
-        if (preview_started_) pt::LogInfo("loop browser: generating {} preview(s)", missing.size());
-        else pt::LogWarn("loop browser: preview generation could not start ({})", pt::os::PathToUtf8(exe));
+        std::filesystem::remove_all(UserDataDir() / "loop-previews", ec);
+        for (int v = 2; v <= 5; ++v) std::filesystem::remove_all(UserDataDir() / std::format("loop-previews-v{}", v), ec);
     }
-    bool preview_started_ = false;
-    int preview_runs_ = 0;
-    pt::os::ChildProcess preview_process_;
     static constexpr int kLoopPage = 6;
     static constexpr int kNightPage = 20;
     static constexpr int kArmoryPage = 23;
@@ -5622,6 +5613,7 @@ private:
     static constexpr int kExtrasPage = 8;
     static constexpr int kStreetPage = 9;
     static constexpr int kUpdatePage = 18;
+    static constexpr int kGamePlusPage = 25;
     static constexpr int kVrPage = 12;
     static constexpr int kHdrPage = 19;
     static constexpr int kMaxModRows = 20;
@@ -5818,6 +5810,17 @@ public:
 
     bool IsNightHub() const override { return page_ == kNightPage; }
 
+    static std::string DailyBonusNote(const pt::game::SurvivalProfile& profile) {
+        const char arg = pt::game::kPcNoteArgument;
+        const int today = pt::game::SurvivalToday();
+        if (profile.daily_last_win_date == today) return std::format("pc_note_survival_daily_done{}{}{}{}", arg, profile.daily_wins, arg, profile.daily_streak);
+        const bool goes_on = profile.daily_last_win_date == pt::game::SurvivalYesterday(today);
+        pt::game::SurvivalPayoutInput in;
+        in.daily = in.daily_goal_fresh = true;
+        in.daily_streak = goes_on ? profile.daily_streak + 1 : 1;
+        return std::format("pc_note_survival_daily_mut{}{}{}{}{}{}", arg, pt::game::ComputeSurvivalCredits(in).daily_bonus, arg, profile.daily_wins, arg, goes_on ? profile.daily_streak : 0);
+    }
+
     pt::game::NightHubSnapshot NightHubData() const override {
         pt::game::NightHubSnapshot out;
         const pt::game::SurvivalProfile& profile = game_.SurvivalProfileData();
@@ -5838,12 +5841,16 @@ public:
             const char* note;
             const char* mult;
             size_t slot;
+            glm::vec3 lamp_colour;
+            int lamps;
+            float fog;
+            int figures;
         };
         static constexpr std::array<DiffEntry, 4> kDiffs{{
-            {kNightNormal, "pc_survival_normal", "pc_note_survival_pick_normal", "x1.0", 1},
-            {kNightHard, "pc_survival_hard", "pc_note_survival_pick_hard", "x1.4", 2},
-            {kNightNightmare, "pc_survival_nightmare", "pc_note_survival_pick_nightmare", "x2.0", 3},
-            {kNightInsanity, "pc_survival_insanity", "pc_note_survival_pick_insanity", "x3.0", 4},
+            {kNightNormal, "pc_survival_normal", "pc_note_survival_pick_normal", "x1.0", 1, {1.0f, 0.62f, 0.30f}, 10, 0.40f, 1},
+            {kNightHard, "pc_survival_hard", "pc_note_survival_pick_hard", "x1.4", 2, {1.0f, 0.55f, 0.24f}, 7, 0.60f, 3},
+            {kNightNightmare, "pc_survival_nightmare", "pc_note_survival_pick_nightmare", "x2.0", 3, {0.62f, 0.78f, 1.0f}, 4, 0.85f, 6},
+            {kNightInsanity, "pc_survival_insanity", "pc_note_survival_pick_insanity", "x3.0", 4, {1.0f, 0.10f, 0.06f}, 10, 1.0f, 11},
         }};
         for (const auto& d : kDiffs) {
             pt::game::NightHubItem it;
@@ -5852,9 +5859,13 @@ public:
             it.tag = d.mult;
             it.note = d.note;
             it.stats.push_back({"pc_armory_credits", d.mult, false});
+            it.lamp_colour = d.lamp_colour;
+            it.lamps = d.lamps;
+            it.fog = d.fog;
+            it.figures = d.figures;
             const int rec_score = profile.best_score[d.slot];
             if (rec_score > 0) {
-                it.stats.push_back({"pc_survival_difficulty", std::format("{}", rec_score), false});
+                it.stats.push_back({"pc_survival_best_score", std::format("{}", rec_score), false});
             }
             diffs.items.push_back(std::move(it));
         }
@@ -5876,6 +5887,10 @@ public:
             it.id = kKept[d - 1].first;
             it.label_key = kKept[d - 1].second;
             it.tag = std::format("#{}", kept.wave);
+            it.lamp_colour = kDiffs[d - 1].lamp_colour;
+            it.lamps = std::max(2, kDiffs[d - 1].lamps - 2);
+            it.fog = std::min(1.0f, kDiffs[d - 1].fog + 0.15f);
+            it.figures = std::min(12, kDiffs[d - 1].figures + 2);
             it.note = kept_night > 1
                           ? std::format("pc_note_survival_continue_night{}{}", pt::game::kPcNoteArgument, kept_night)
                           : std::format("pc_note_survival_continue{}{}{}{}", pt::game::kPcNoteArgument, kept.wave, pt::game::kPcNoteArgument, kept.score);
@@ -5885,7 +5900,6 @@ public:
             const int today_date = pt::game::SurvivalToday();
             const bool today = profile.daily_date == today_date;
             const pt::game::DailyMutatorDef& mut = pt::game::DailyMutatorForDate(today_date);
-            const char arg = pt::game::kPcNoteArgument;
             pt::game::NightHubItem it;
             it.id = kNightDaily;
             it.label_key = "pc_survival_daily";
@@ -5897,9 +5911,18 @@ public:
                 it.tag_is_key = true;
             }
             it.note = mut.note_key;
-            it.detail_sub = std::format("pc_note_survival_daily_mut{}{}{}{}{}{}{}{}", arg, mut.name_key, arg, mut.note_key, arg,
-                                        profile.daily_wins, arg, profile.daily_streak);
-            it.stats.push_back({"pc_survival_daily", mut.name_key, true});
+            it.detail_sub = DailyBonusNote(profile);
+            const std::string_view next = profile.daily_wins < 1   ? pt::game::SurvivalSkin(40).name
+                                          : profile.daily_wins < 2 ? pt::game::SurvivalTorch(3).name_key
+                                          : profile.daily_wins < 3 ? pt::game::SurvivalSkin(41).name
+                                          : profile.daily_wins < 5 ? pt::game::SurvivalTorch(4).name_key
+                                          : profile.daily_wins < 7 ? pt::game::SurvivalSkin(54).name
+                                                                   : "";
+            if (!next.empty()) it.stats.push_back({"pc_survival_daily_next", std::string(next), next.starts_with("pc_")});
+            it.lamp_colour = mut.red_lamps ? glm::vec3(1.0f, 0.10f, 0.06f) : glm::vec3(1.0f, 0.62f, 0.30f);
+            it.lamps = mut.half_lamps ? 5 : 10;
+            it.fog = mut.dense_fog ? 1.0f : 0.5f;
+            it.figures = 4;
             it.stats.push_back({"pc_armory_credits", std::format("x{:.1f}", mut.credits_mult), false});
             runs.items.push_back(std::move(it));
         }
@@ -6143,10 +6166,10 @@ public:
                 float spec;
             };
             const std::array<Lamp, 4> lamps{{
-                {to_cam * 0.42f - out_cam.Right() * 0.96f + out_cam.Up() * 1.15f, {1.00f, 0.98f, 0.95f}, 0.78f, 0.14f},
-                {to_cam * 0.50f + out_cam.Right() * 1.05f + out_cam.Up() * 0.25f, {0.84f, 0.90f, 1.00f}, 0.44f, 0.10f},
-                {-to_cam + out_cam.Up() * 0.85f + out_cam.Right() * 0.28f,        {0.94f, 0.96f, 1.00f}, 0.58f, 0.32f},
-                {to_cam * 0.40f - out_cam.Up() * 0.95f,                           {0.86f, 0.88f, 0.94f}, 0.28f, 0.08f},
+                {to_cam * 0.42f - out_cam.Right() * 0.96f + out_cam.Up() * 1.15f, {1.00f, 0.98f, 0.95f}, 0.80f, 0.045f},
+                {to_cam * 0.50f + out_cam.Right() * 1.05f + out_cam.Up() * 0.25f, {0.84f, 0.90f, 1.00f}, 0.50f, 0.035f},
+                {-to_cam + out_cam.Up() * 0.85f + out_cam.Right() * 0.28f,        {0.94f, 0.96f, 1.00f}, 0.62f, 0.16f},
+                {to_cam * 0.40f - out_cam.Up() * 0.95f,                           {0.86f, 0.88f, 0.94f}, 0.32f, 0.02f},
             }};
             for (size_t i = 0; i < lamps.size(); ++i) {
                 pt::SceneLight light;
@@ -6165,7 +6188,7 @@ public:
             amb.box_world = glm::scale(glm::translate(glm::mat4(1.0f), center), glm::vec3(box));
             amb.world_to_box = glm::inverse(amb.box_world);
             amb.weight = 1.0f;
-            amb.sh[0] = glm::vec3(0.21f, 0.22f, 0.25f);
+            amb.sh[0] = glm::vec3(0.40f, 0.41f, 0.44f);
             amb.name = "ArmoryAmbient";
             out_lighting.probes.push_back(amb);
 
@@ -6199,6 +6222,9 @@ public:
             const glm::vec3 stage_center = out_cam.position + out_cam.Forward() * dist + out_cam.Right() * (dist * 0.22f) - out_cam.Up() * (radius * 0.04f);
             const float yaw = 2.55f + armory_angle_;
             const float pitch = -0.10f + armory_pitch_;
+            const float wall = dist + radius * 2.2f;
+            emit(sm->armory_wall.get(), glm::translate(glm::mat4(1.0f), out_cam.position + out_cam.Forward() * wall + out_cam.Right() * (wall * 0.22f)) *
+                                            glm::scale(glm::mat4(1.0f), glm::vec3(wall)));
             const glm::mat4 world = glm::translate(glm::mat4(1.0f), stage_center)
                                   * glm::rotate(glm::mat4(1.0f), yaw, glm::vec3(0, 1, 0))
                                   * glm::rotate(glm::mat4(1.0f), pitch, glm::vec3(1, 0, 0))
@@ -6237,17 +6263,12 @@ public:
             }
             shown_skin = armory_skin_;
         }
-        const pt::game::SurvivalSkinDef& sk = pt::game::SurvivalSkin(shown_skin);
-        if (sk.rarity == pt::game::SkinRarity::Mythic) {
-            pt::game::ApplyWeaponSkinAnimated(app_.textures, gun, shown_skin, armory_fx_time_);
-            last_armory_weapon_ = w;
-            last_armory_skin_ = shown_skin;
+        if (last_armory_weapon_ != w || last_armory_skin_ != shown_skin) {
             armory_preview_dirty_ = true;
-        } else if (last_armory_weapon_ != w || last_armory_skin_ != shown_skin) {
-            pt::game::ApplyWeaponSkin(app_.textures, gun, shown_skin);
-            last_armory_weapon_ = w;
-            last_armory_skin_ = shown_skin;
-            armory_preview_dirty_ = true;
+            if (pt::game::ApplyWeaponSkin(app_.textures, gun, shown_skin, app_.window == nullptr)) {
+                last_armory_weapon_ = w;
+                last_armory_skin_ = shown_skin;
+            }
         }
 
         glm::vec3 bmin = gun.body->bounds_min;
@@ -6259,8 +6280,11 @@ public:
         const glm::vec3 mid = 0.5f * (bmin + bmax);
         const float radius = std::max(0.10f, 0.5f * glm::length(bmax - bmin));
 
-        const float dist = radius * 2.85f;
-        const glm::vec3 stage_center = out_cam.position + out_cam.Forward() * dist + out_cam.Right() * (dist * 0.22f) - out_cam.Up() * (radius * 0.02f);
+        const float dist = radius * (w == 1 || w == 3 ? 3.20f : 2.95f);
+        const glm::vec3 stage_center = out_cam.position + out_cam.Forward() * dist + out_cam.Right() * (dist * 0.22f) + out_cam.Up() * (radius * 0.10f);
+        const float wall = dist + radius * 2.2f;
+        emit(sm->armory_wall.get(), glm::translate(glm::mat4(1.0f), out_cam.position + out_cam.Forward() * wall + out_cam.Right() * (wall * 0.22f)) *
+                                        glm::scale(glm::mat4(1.0f), glm::vec3(wall)));
 
         constexpr float kPi = 3.14159265358979323846f;
         auto smooth = [](float x) {
@@ -6335,22 +6359,17 @@ public:
             emit(gun.magazine, world * mag_local);
         }
 
-        if (sk.rarity == pt::game::SkinRarity::Mythic) {
-            pt::game::EmitMythicWeaponVfx(app_.textures, *sm, gun, world, shown_skin, armory_fx_time_, 0, false, false, 4.2f, out_draws);
-        }
+        pt::game::AddGlowShells(app_.textures, gun, std::max(0, last_armory_skin_), armory_fx_time_, 3.4f, 1.6f, 0.32f, true, out_draws);
 
         setup_studio_lights(stage_center, radius);
-        if (sk.rarity == pt::game::SkinRarity::Mythic || tele_glow > 0.01f) {
+        const float skin_glow = last_armory_skin_ == shown_skin ? pt::game::SkinGlow(shown_skin).strength : 0.0f;
+        if (skin_glow > 0.0f || tele_glow > 0.01f) {
             pt::SceneLight aura;
             aura.id = 0x41524D4F52590009ull;
             aura.name = "ArmoryAura";
             aura.position = stage_center - out_cam.Up() * (radius * 0.45f) - out_cam.Forward() * (radius * 0.75f);
-            const float pulse = 0.75f + 0.25f * std::sin(armory_fx_time_ * (sk.id == 54 ? 17.0f : 3.6f));
-            const float gain = ((sk.rarity == pt::game::SkinRarity::Mythic ? 1.15f * pulse : 0.0f) + 2.2f * tele_glow) * radius * radius;
-            const glm::vec3 aura_col = tele_glow > 0.01f && sk.rarity != pt::game::SkinRarity::Mythic
-                                           ? glm::vec3(0.96f, 0.22f, 0.32f)
-                                           : pt::game::MythicLiveColor(shown_skin, armory_fx_time_);
-            aura.intensity = aura_col * gain;
+            const float gain = (0.22f * skin_glow + 1.8f * tele_glow) * radius * radius;
+            aura.intensity = pt::game::SkinLightColour(shown_skin, armory_fx_time_) * gain;
             aura.inner_range = radius * 0.1f;
             aura.outer_range = radius * 7.0f;
             aura.source_radius = radius * 0.25f;
@@ -6612,7 +6631,12 @@ private:
         clarity.rows.push_back(Row(kFilmGrainType,"pc_film_grain_type",{"pc_film_grain_original","pc_film_grain_fine"},std::clamp(g.film_grain_type,0,1),"pc_note_film_grain_type"));
         clarity.rows.push_back(Row(kLensDistortion,"pc_lens_distortion",OffOn(),g.lens_distortion?1:0,"pc_note_lens_distortion"));
         clarity.rows.push_back(Row(kClarity,"pc_clarity",Numbers(0,10),static_cast<int>(g.clarity*10+.5f),"pc_note_clarity"));
-        clarity.rows.push_back(Row(kLetterbox,"pc_photo_letterbox",{"pc_off","2.39:1","1.85:1"},std::clamp(app_.settings.display.letterbox,0,2),"pc_note_letterbox"));
+        if (game_.ConceptActive()) {
+            clarity.rows.push_back(Row(kLetterbox, "pc_photo_letterbox", {std::format("{:.2f}:1", pt::game::ConceptLoop::kFrameAspect)}, 0, "pc_note_letterbox"));
+            clarity.rows.back().LockForScene();
+        } else {
+            clarity.rows.push_back(Row(kLetterbox,"pc_photo_letterbox",{"pc_off","2.39:1","1.85:1"},std::clamp(app_.settings.display.letterbox,0,2),"pc_note_letterbox"));
+        }
         return {std::move(effects),std::move(clarity)};
     }
 
@@ -7108,9 +7132,9 @@ int RunGame(App& app, pt::Vfs& vfs) {
         auto& progress = app.settings.progress;
         if (game.GamePlus() && !progress.game_finished) {
             progress.game_finished = true;
-            progress.loops_reached = (1u << pt::game::kBrowseLoops.size()) - 1u;
+            progress.loops_reached = pt::game::kBrowseFinishedOnce;
             if (!app.settings_path.empty()) pt::SaveAppSettings(app.settings_path, app.settings);
-            pt::LogInfo("loop browser: save has the finished flag, all entries unlocked");
+            pt::LogInfo("loop browser: save has the finished flag, every loop of a finished game unlocked");
         }
         game.SetBrowseUnlocks(progress.loops_reached, progress.game_finished);
         game.SetNightUnlocked(progress.night_unlocked);
@@ -7131,6 +7155,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
     game.GetPlayer().camera_roll = app.settings.camera.roll;
     game.SetThirdPerson(app.settings.camera.third_person || options.third_person);
     game.SetGamePlusSetting(app.settings.game.game_plus, true);
+    game.SetConceptContentDir(pt::game::ResolveConceptContentDir(options.concept_dir));
     game.SetSurvivalBest(app.settings.game.survival_best_wave);
     game.SetSurvivalProfile(app.settings.game.survival_profile);
     game.SetSurvivalDifficulty(app.settings.game.survival_difficulty);
@@ -7138,6 +7163,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
     game.SetSoundCaptions(app.settings.accessibility.sound_captions);
     game.SetFovOffset(app.settings.accessibility.fov_offset);
     game.SetHouseSprint(app.settings.accessibility.house_sprint);
+    game.SetReducedFlashing(app.settings.accessibility.reduced_flashing);
     pt::game::GameSound sound(game);
     std::vector<float> captured;
     pt::audio::AudioOutput::SetPreferSpatial(app.settings.audio.spatial);
@@ -7205,11 +7231,13 @@ int RunGame(App& app, pt::Vfs& vfs) {
                 ui.Record(cmd, view, extent, pt::game::GameUi::Part::Top);
                 return;
             }
-            ui.SetLetterbox(pt::game::LetterboxAspect(app.settings.display.letterbox));
+            const bool fixed_frame = game.ConceptActive();
+            ui.SetLetterbox(fixed_frame ? pt::game::ConceptLoop::kFrameAspect : pt::game::LetterboxAspect(app.settings.display.letterbox),
+                            fixed_frame);
             ui.SetAccessibility(app.settings.accessibility.subtitle_size, app.settings.accessibility.subtitle_bg,
                                 app.settings.accessibility.reduced_flashing);
             if (!hide_game_ui) {
-                if (game.StreetWalkActive() && ui.MenuOpen()) app.renderer.grain[0] = 0.0f;
+                if ((game.StreetWalkActive() || game.Floor().IsCurrentFloorName("ending")) && ui.MenuOpen()) app.renderer.grain[0] = 0.0f;
                 ui.Record(cmd, view, extent,
                           part == pt::Renderer::OverlayPart::Below ? pt::game::GameUi::Part::Below : pt::game::GameUi::Part::All);
             } else {
@@ -7497,6 +7525,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
         settings.grain = app.scene.toggles.film_grain;
         settings.grading = app.scene.toggles.color_lut;
         settings.aspect = std::clamp(app.settings.display.letterbox, 0, 2);
+        if (game.ConceptActive()) settings.fixed_aspect = pt::game::ConceptLoop::kFrameAspect;
         photo_panel.Open(settings);
         if (!game.Paused()) {
             game.SetPaused(true);
@@ -8608,9 +8637,11 @@ int RunGame(App& app, pt::Vfs& vfs) {
             bool changed = false;
             if (game.GamePlus() && !progress.game_finished) {
                 progress.game_finished = true;
-                progress.loops_reached = (1u << pt::game::kBrowseLoops.size()) - 1u;
+                progress.loops_reached = pt::game::kBrowseFinishedOnce;
                 game.SetBrowseUnlocks(progress.loops_reached, true);
-                pt::LogInfo("loop browser: save has the finished flag, all entries unlocked");
+                pt::LogInfo("loop browser: save has the finished flag, every loop of a finished game unlocked");
+                app.settings.game.game_plus = true;
+                game.SetGamePlusSetting(true, true);
                 changed = true;
             }
             if (progress.game_finished && progress.archive_backfill < 1) {
@@ -8621,6 +8652,12 @@ int RunGame(App& app, pt::Vfs& vfs) {
             if (!progress.night_unlocked && game.Finishes() > static_cast<uint32_t>(pt::game::Game::kTierSurvival)) {
                 game.UnlockNight("the save completed Game+ tier 4");
                 progress.night_unlocked = true;
+                changed = true;
+            }
+            if (progress.game_finished && (game.NightUnlocked() || game.Finishes() >= static_cast<uint32_t>(pt::game::Game::kTierSurvival)) &&
+                !(game.BrowseReached() & (1u << pt::game::kBrowseConcept))) {
+                game.NoteBrowseReached(pt::game::kBrowseConcept);
+                progress.loops_reached = game.BrowseReached();
                 changed = true;
             }
             if (changed) {
@@ -9042,6 +9079,9 @@ int RunGame(App& app, pt::Vfs& vfs) {
         const bool photo_four_k = photo_capture && photo_panel.Settings().resolution == pt::game::PhotoResolution::FourK;
         const VkExtent2D preview_extent = base_render_extent.width ? base_render_extent : pt::gpu::vk::Native(app.renderer.RenderExtent());
         const float preview_aspect = static_cast<float>(preview_extent.width) / std::max(1u, preview_extent.height);
+        if (game.ConceptActive() && !vr) {
+            camera.fov_y = pt::game::ConceptLoop::FrameFovY(camera.fov_y, preview_aspect);
+        }
         const auto photo_crop = photo_capture ? pt::game::PhotoCropForAspect(preview_aspect, photo_panel.Settings().AspectRatio(preview_aspect)) : pt::game::PhotoCropRect{};
         struct RestorePhotoRender {
             pt::Renderer& renderer;
@@ -9053,7 +9093,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
         } restore_photo{app.renderer, app.scene.upscale, app.scene.upscale, base_render_extent, photo_four_k};
         if (photo_four_k) {
             const auto extent = pt::game::PhotoCaptureExtent(preview_extent.width, preview_extent.height,
-                static_cast<pt::game::PhotoAspectPreset>(photo_panel.Settings().aspect), pt::game::PhotoResolution::FourK);
+                photo_crop, pt::game::PhotoResolution::FourK);
             app.renderer.SetRenderExtent({extent.width, extent.height});
             app.scene.upscale.kind = pt::UpscalerKind::Off;
             app.scene.upscale.frame_generation = pt::FrameGenKind::Off;
@@ -9269,8 +9309,11 @@ int RunGame(App& app, pt::Vfs& vfs) {
                 const float demo_scale = view.Demos().CameraParams() ? std::max(view.Demos().time_scale, 1.0e-3f) : 1.0f;
                 const bool snapped = scripted_camera && (glm::dot(motion_camera_from.Forward(), tick_camera_from.Forward()) < 0.98481f ||
                                                          glm::distance(motion_camera_from.position, tick_camera_from.position) > 0.25f);
-                const pt::Camera& reference =
+                pt::Camera reference =
                     warmed ? camera : options.render_all ? (snapped ? camera : tick_camera_from) : scripted_camera ? camera : motion_camera_from;
+                if (game.ConceptActive() && !vr && !warmed && !(options.render_all ? snapped : scripted_camera)) {
+                    reference.fov_y = pt::game::ConceptLoop::FrameFovY(reference.fov_y, preview_aspect);
+                }
                 app.scene.SetMotionReference(reference, demo_scale / options.tick_rate, last_render_frame + 1 == frame);
             }
             if (const char* path = std::getenv("PT_WALK_MAP"); path && !shots.empty()) {
@@ -10716,6 +10759,7 @@ int main(int argc, char** argv) {
         app.models->Clear();
         app.models.reset();
         app.scene.Shutdown();
+        pt::game::DropFinishes();
         app.textures.Shutdown();
     }
     app.renderer.Shutdown();

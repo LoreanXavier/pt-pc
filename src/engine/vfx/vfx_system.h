@@ -47,6 +47,7 @@ enum QuadFlag : uint32_t {
     kQuadTriangle = 1u << 9,
     kQuadRain = 1u << 10,
     kQuadLit = 1u << 11,
+    kQuadDaylightMote = 1u << 12,
 };
 
 constexpr uint32_t kNoTexture = 0xFFFFFFFFu;
@@ -199,6 +200,12 @@ public:
     void SetLightBlockProbe(LightBlockProbe probe) { light_block_ = std::move(probe); }
     void SetLightsReady(LightsReady ready) { lights_ready_ = std::move(ready); }
     void SetGlowingDust(bool on) { glowing_dust_ = on; }
+    void SetDustGain(float size, float alpha, float light = 1.0f) { dust_size_ = size; dust_alpha_ = alpha; dust_light_ = light; }
+    void SetDustAnchor(std::optional<glm::vec3> at, glm::vec3 half = glm::vec3(0.0f), glm::vec2 fade = glm::vec2(0.0f)) {
+        dust_anchor_ = at;
+        dust_half_ = half;
+        dust_fade_ = fade;
+    }
     void SetSmokeLight(float scale) { smoke_light_ = scale; }
     void Build(const ViewInfo& view, const TextureResolver& textures, const TextureResolver& cubes, const LightingProbe& lighting,
                RenderList& out, std::vector<LightOut>& lights, float blend = 1.0f);
@@ -274,6 +281,13 @@ private:
     };
 
     bool glowing_dust_ = false;
+    float dust_size_ = 1.0f;
+    float dust_alpha_ = 1.0f;
+    float dust_light_ = 1.0f;
+    std::optional<glm::vec3> dust_anchor_;
+    glm::vec3 dust_half_{0.0f};
+    glm::vec2 dust_fade_{0.0f};
+    uint32_t dust_rng_ = 0x1A0D5EEDu;
     float smoke_light_ = 1.0f;
     struct Instance {
         std::shared_ptr<const EffectDef> def;
@@ -309,6 +323,7 @@ private:
         glm::mat4 world{1.0f};
         glm::vec3 position{0.0f};
         bool follow_spawn = false;
+        bool anchored = false;
     };
 
     int Emit(Instance& inst, ShapeState& state, const EffectDef& def, int32_t emit, float dframes, const ViewInfo& view);

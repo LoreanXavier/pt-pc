@@ -64,6 +64,11 @@ PhotoExtent PhotoCaptureExtent(uint32_t source_width, uint32_t source_height, Ph
     if (source_width == 0 || source_height == 0) return {};
     const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
     const PhotoCropRect crop = PhotoCropForAspect(source_aspect, PhotoAspectRatio(aspect, source_aspect));
+    return PhotoCaptureExtent(source_width, source_height, crop, resolution);
+}
+
+PhotoExtent PhotoCaptureExtent(uint32_t source_width, uint32_t source_height, PhotoCropRect crop, PhotoResolution resolution) {
+    if (source_width == 0 || source_height == 0) return {};
     const float crop_width = static_cast<float>(source_width) * crop.width;
     const float crop_height = static_cast<float>(source_height) * crop.height;
     const float long_edge = std::max(crop_width, crop_height);

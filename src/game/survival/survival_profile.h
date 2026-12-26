@@ -22,6 +22,9 @@ struct SurvivalCheckpoint {
     int hits = 0;
     int best_chain = 0;
     float run_time = 0.0f;
+    int missions = 0;
+    int bosses = 0;
+    int paid = -1;
 };
 
 enum SurvivalUnlock : uint32_t {
@@ -87,7 +90,7 @@ struct SurvivalProfile {
         if (style >= 0 && style < 4) owned_reloads |= (1u << static_cast<unsigned>(style));
     }
     static int ReloadPrice(int style) {
-        static constexpr int kPrices[4] = {0, 900, 1800, 4000};
+        static constexpr int kPrices[4] = {0, 450, 1100, 4000};
         return (style >= 0 && style < 4) ? kPrices[style] : 0;
     }
     int EquippedSkin(int weapon) const {

@@ -58,7 +58,7 @@ float NextRandom(uint32_t& state) {
 
 Game::Game(Vfs& vfs, ModelCache& models)
     : vfs_(vfs), models_(models), stages_(vfs, models), objects_(*this), floor_(*this), nazo_(*this), controller_(*this), messages_(*this),
-      traps_(*this), demos_(*this), scripts_(*this) {}
+      traps_(*this), demos_(*this), scripts_(*this), concept_(std::make_unique<ConceptLoop>(*this, vfs, models)) {}
 
 Game::~Game() {
     stages_.on_loaded = nullptr;
@@ -210,6 +210,17 @@ void Game::Update(float dt, const InputState& pad_input) {
             controller_.ChangeGameStep("ResetGame");
         }
     }
+    if (concept_exit_wait_ >= 0.0f) {
+        concept_exit_wait_ -= dt;
+        if (concept_exit_wait_ < 0.0f) {
+            concept_exit_wait_ = -1.0f;
+            if (const int step = controller_.Step(); step < 21 || step > 36) {
+                demos_.Skip();
+                concept_from_ng3_ = true;
+                controller_.SetStep(34);
+            }
+        }
+    }
     if (night_exit_wait_ >= 0.0f) {
         night_exit_wait_ -= dt;
         if (night_exit_wait_ < 0.0f) {
@@ -256,6 +267,25 @@ void Game::Update(float dt, const InputState& pad_input) {
         effects_.grain_offset = glm::vec2(NextRandom(grain_seed_), NextRandom(grain_seed_));
     }
     controller_.Update(dt);
+    if (ConceptActive()) {
+        if (demos_.IsAnyPlaying()) {
+            demos_.Update(dt);
+        }
+        while (previous_sounding_steps_ < player_.sounding_steps) {
+            ++previous_sounding_steps_;
+            if (audio_) {
+                audio_->Footstep(LastFootLeft(next_foot_left_), player_.Feet());
+            }
+            next_foot_left_ = !next_foot_left_;
+        }
+        effects_.Update(dt);
+        if (audio_) {
+            const Camera camera = GetCamera();
+            audio_->SetListener(camera.position, camera.Forward(), camera.Up());
+            audio_->Update(dt);
+        }
+        return;
+    }
     if (mod_scripts_) {
         mod_scripts_->Tick(dt);
     }
@@ -434,9 +464,10 @@ void Game::Update(float dt, const InputState& pad_input) {
 }
 
 uint32_t Game::SurfaceMaterial(const glm::vec3& feet) const {
+    const std::vector<SurfaceTriangle>& surface_list = ConceptActive() ? concept_->Surfaces() : surfaces_;
     uint32_t material = 0;
     float best = feet.y - 0.6f;
-    for (const SurfaceTriangle& t : surfaces_) {
+    for (const SurfaceTriangle& t : surface_list) {
         const glm::vec2 p(feet.x, feet.z);
         const glm::vec2 a(t.a.x, t.a.z);
         const glm::vec2 b(t.b.x, t.b.z);
@@ -462,7 +493,7 @@ uint32_t Game::SurfaceMaterial(const glm::vec3& feet) const {
         float nearest = 0.15f;
         float nearest_y = feet.y - 0.6f;
         bool found = false;
-        for (const SurfaceTriangle& t : surfaces_) {
+        for (const SurfaceTriangle& t : surface_list) {
             const glm::vec3 corners[3] = {t.a, t.b, t.c};
             for (int e = 0; e < 3; ++e) {
                 const glm::vec3& from = corners[e];
@@ -492,6 +523,13 @@ uint32_t Game::SurfaceMaterial(const glm::vec3& feet) const {
 }
 
 void Game::CollectDraws(std::vector<DrawItem>& out) {
+    if (ConceptActive()) {
+        concept_->CollectDraws(out);
+        if (demos_.IsAnyPlaying()) {
+            demos_.CollectDraws(out);
+        }
+        return;
+    }
     if (draw_generation_ != stages_.Generation()) {
         draws_.clear();
         stages_.CollectDraws(draws_);
@@ -1299,6 +1337,20 @@ Camera Game::GetCamera() const {
     if (camera_override_) {
         return *camera_override_;
     }
+    if (ConceptActive()) {
+        if (const auto& ov = concept_->CameraOverride()) {
+            return *ov;
+        }
+        Camera camera = player_.MakeCamera();
+        camera.position += player_.DrawnOffset() + concept_->ShakeOffset();
+        camera.roll += concept_->ShakeRoll();
+        camera.yaw += concept_->TrembleYaw();
+        camera.pitch += concept_->TremblePitch();
+        if (demos_.IsAnyPlaying()) {
+            demos_.CameraOverride(camera);
+        }
+        return camera;
+    }
     Camera camera = player_.MakeCamera();
     camera.position += player_.DrawnOffset();
     glm::mat4 hole(1.0f);
@@ -1465,7 +1517,7 @@ Camera Game::ViewCamera(bool fov_offset) const {
         }
     } else if ((street_walk_ || house_sprint_ || street_speed_ > 1.001f) && !camera_override_) {
         const float run = StreetRunWeight();
-        camera.fov_y *= 1.0f + 0.1f * run;
+        if (!ConceptActive()) camera.fov_y *= 1.0f + 0.1f * run;
         if (!third_person_ && run > 0.0f) {
             camera.position.y = run_eye_.Height(camera.position.y, run * street_bob_weight_);
             camera.roll = run_stride::SteadyEye::Roll(camera.roll, run * street_bob_weight_);
@@ -2086,13 +2138,35 @@ void Game::LeaveStreetWalk() {
     }
     LogInfo("street: left by the player, ending restart follows");
     EndStreetWalk();
+    StopConceptLoop();
+    concept_exit_wait_ = -1.0f;
     browse_survival_ = false;
     browse_night_door_ = false;
     night_door_wait_ = -1.0f;
     browse_loop_ = -1;
     browse_waiting_entry_ = false;
     browse_save_suppressed_ = false;
-    controller_.SetStep(29);
+    controller_.SetStep(OfferGamePlus() ? 37 : 29);
+}
+
+bool Game::OfferGamePlus() {
+#if PT_GAMEPLUS
+    if (!game_plus_ || game_plus_setting_ || night_unlocked_ || config_.street_offer < 0) return false;
+    game_plus_offer_ = true;
+    effects_.SetFadeColor(0, 0, 0, 255);
+    effects_.CallFadeOut(0.0f);
+    LogInfo("game+: offered on the way back to the house");
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Game::AnswerGamePlusOffer(bool on) {
+    if (!std::exchange(game_plus_offer_, false)) return;
+    if (on) SetGamePlusSetting(true, false);
+    menu_close_request_ = true;
+    LogInfo("game+: offer answered: {}", on ? "on" : "stays off");
 }
 
 SurvivalNight* Game::EnsureSurvival() {
@@ -2157,10 +2231,13 @@ void Game::UpdateStreetSprint(float dt, const InputState& input) {
     const bool forward = player_.StickMagnitude() > 0.45f && std::abs(heading) < 1.0f;
     const bool allowed = street_walk_ || (house_sprint_ && !effects_.full_screen_blur && !demos_.ControlsPlayer() && !nazo_.IsPeepholeTheaterActive() &&
                                           !player_.LeftStickLocked() && !player_.zooming && player_.zoom <= 1.0001f);
-    const bool sprinting = allowed && (input.survival_held & kSurvivalSprint) != 0 && forward;
+    ApplySprint(dt, allowed && (input.survival_held & kSurvivalSprint) != 0 && forward, street_walk_ ? "street" : "house");
+}
+
+void Game::ApplySprint(float dt, bool sprinting, const char* source) {
     if (sprinting != street_sprinting_) {
         street_sprinting_ = sprinting;
-        LogInfo("{}: sprint {}", street_walk_ ? "street" : "house", sprinting ? "on" : "off");
+        LogInfo("{}: sprint {}", source, sprinting ? "on" : "off");
     }
     const float target = sprinting ? run_stride::kSprintSpeed : 1.0f;
     street_speed_ += (target - street_speed_) * std::min(1.0f, dt * (target > street_speed_ ? 3.0f : 5.0f));
@@ -2198,6 +2275,7 @@ void Game::EndStreetWalk() {
     street_walk_ = false;
     street_pending_ = false;
     street_offer_ = StreetOffer::None;
+    game_plus_offer_ = false;
     if (audio_ && street_rain_) {
         audio_->StopPlayingId(street_rain_, 1.0f);
     }
@@ -2559,6 +2637,8 @@ void Game::PersistGamePlusFinish() {
     file.progress.game_plus = game_plus_;
     file.progress.finishes = finishes_;
     file.progress.gameplus_announced = gameplus_announced_;
+    file.progress.concept_seen = concept_seen_;
+    file.progress.concept_completed = concept_completed_;
     saved_progress_ = file.progress;
     last_save_request_ = time_;
     ++save_io_count_;
@@ -2788,6 +2868,9 @@ bool Game::ResetProgress() {
         game_plus_=false;
         finishes_ = 0;
         gameplus_announced_ = 0;
+        concept_seen_ = false;
+        concept_completed_ = false;
+        concept_exit_wait_ = -1.0f;
         floor_.SetSaveFloorName("f000");
         browse_save_suppressed_ = browse_waiting_entry_ = browse_door_placed_ = false;
         browse_arrived_ = true;
@@ -2801,6 +2884,8 @@ bool Game::ResetProgress() {
 }
 
 void Game::TearDownSession() {
+    StopConceptLoop();
+    concept_exit_wait_ = -1.0f;
     demos_.StopAll();
     nazo_.StopVoiceRecognition();
     if (audio_) {
@@ -2835,6 +2920,8 @@ void Game::ResetSessionState() {
     subtitle_requests_.clear();
     clear_subtitles_pending_ = true;
     EndStreetWalk();
+    StopConceptLoop();
+    concept_exit_wait_ = -1.0f;
     if (lisa_rushes_ > 0) LogInfo("lisa date: rush count cleared (new session)");
     lisa_rushes_ = 0;
     LisaHintsOff("new session", false);
@@ -2912,10 +2999,14 @@ void Game::ResetSaveBlocks() {
 
 bool Game::BrowseLoop(int index) {
     if (index < 0 || index >= static_cast<int>(kBrowseLoops.size())) return false;
+    if (index == kBrowseConcept && !ConceptAvailable()) {
+        LogInfo("loop browser: concept loop content not installed");
+        return false;
+    }
     const int step = controller_.Step();
     const int requested = controller_.RequestedStep();
     const bool first_options = (step == 6 || step == 7) && requested == 7 && controller_.OptionMenuOpen();
-    const bool in_play = (step == 13 || step == 15 || step == 28 || step == 31) && requested == step;
+    const bool in_play = (step == 13 || step == 15 || step == 28 || step == 31 || step == 36) && requested == step;
     if ((!first_options && !in_play) || loop_reload_pending_) {
         LogInfo("loop browser: {} refused at controller step {}", kBrowseLoops[index].floor, step);
         return false;
@@ -2996,6 +3087,19 @@ bool Game::ApplyBrowseReload() {
     if (browse_loop_ == 0) {
         browse_waiting_entry_ = false;
         browse_arrived_ = true;
+    }
+    if (loop.floor == "concept") {
+        browse_waiting_entry_ = false;
+        browse_arrived_ = true;
+        if (ConceptAvailable()) {
+            concept_from_ng3_ = false;
+            floor_.SetFloorLevel("concept");
+            controller_.SetStep(34);
+            return true;
+        }
+        floor_.SetFloorLevel("ending");
+        controller_.ChangeGameStep("GotoEnding");
+        return true;
     }
     if (loop.floor == "ending" || loop.floor == "street") {
         street_pending_ = loop.floor == "street";
@@ -3119,6 +3223,102 @@ bool Game::OpenNightExit() {
     return true;
 }
 
+void Game::SetConceptContentDir(const std::filesystem::path& dir) {
+    if (concept_) {
+        concept_->SetContentDir(dir);
+    }
+}
+
+bool Game::OpenConceptExit() {
+    if (!floor_.IsCurrentFloorName("ending") || BrowseSaveSuppressed() || GamePlusTier() != kTierConcept ||
+        speedrun_.Enabled() || !ConceptAvailable()) {
+        return false;
+    }
+    if (concept_exit_wait_ < 0.0f) {
+        concept_exit_wait_ = 0.7f;
+        effects_.SetFadeColor(0, 0, 0, 255);
+        effects_.CallStrongFadeOut(0.6f);
+        LogInfo("ending: Game+ tier {}: the exit door opens into the TGS 2014 Concept Movie loop", GamePlusTier());
+    }
+    return true;
+}
+
+bool Game::ConsumePendingConceptExit() {
+    if (concept_exit_wait_ < 0.0f) return false;
+    concept_exit_wait_ = -1.0f;
+    demos_.Skip();
+    concept_from_ng3_ = true;
+    return true;
+}
+
+void Game::ConceptBeginPreload() {
+    if (concept_ && concept_->Available()) {
+        concept_->BeginAsyncPreload();
+    }
+}
+
+bool Game::ConceptStepPreload(double budget_ms) {
+    if (!concept_ || !concept_->Available()) {
+        return true;
+    }
+    return concept_->StepAsyncPreload(budget_ms);
+}
+
+bool Game::StartConceptLoop(bool from_ng3_door) {
+    if (!concept_ || !concept_->Available()) {
+        return false;
+    }
+    if (audio_) {
+        audio_->PostEvent("Set_state_in_game", nullptr);
+    }
+    if (!concept_->Start(from_ng3_door)) {
+        return false;
+    }
+    ResetStreetSprint();
+    floor_.SetFloorLevel("concept");
+    current_loop_index_ = kBrowseConcept;
+    if (from_ng3_door && !BrowseSaveSuppressed()) {
+        concept_seen_ = true;
+        NoteBrowseReached(kBrowseConcept);
+        floor_.SetSaveFloorName("concept");
+        RequestSave();
+    }
+    return true;
+}
+
+void Game::StopConceptLoop() {
+    if (concept_ && concept_->Active()) {
+        concept_->Stop();
+        ResetStreetSprint();
+    }
+}
+
+void Game::UpdateConceptLoop(float dt) {
+    if (concept_ && concept_->Active()) {
+        concept_->Update(dt, last_input_);
+        if (concept_->ChaseRunning() || street_sprinting_ || street_speed_ > 1.0f) {
+            const bool moving = player_.StickMagnitude() > 0.2f && !player_.LeftStickLocked();
+            const bool free = !concept_->CameraOverride() && !demos_.ControlsPlayer();
+            ApplySprint(dt, concept_->ChaseRunning() && moving && free, "concept");
+        }
+    }
+}
+
+void Game::FinishConceptLoop() {
+    const bool from_ng3 = concept_ && concept_->FromNg3Door();
+    StopConceptLoop();
+    player_.spawned = false;
+    player_.controller.Reset();
+    player_.controller.position = glm::vec3(0.0f);
+    if (from_ng3 && !BrowseSaveSuppressed()) {
+        concept_completed_ = true;
+        floor_.SetSaveFloorName("f120");
+        RequestSave();
+    }
+    floor_.SetFloorLevel("ending");
+    LogInfo("concept: loop finished (from_ng3={}), continuing into original ending sequence", from_ng3 ? 1 : 0);
+}
+
 bool Game::OpenNightDoor() {
     if (!browse_night_door_) return false;
     if (night_door_wait_ < 0.0f) {
@@ -3151,6 +3351,8 @@ void Game::RequestSave() {
     file.progress.game_plus = game_plus_;
     file.progress.finishes = finishes_;
     file.progress.gameplus_announced = gameplus_announced_;
+    file.progress.concept_seen = concept_seen_;
+    file.progress.concept_completed = concept_completed_;
     saved_progress_ = file.progress;
     ++save_io_count_;
     save_io_loading_ = false;
@@ -3226,6 +3428,8 @@ void Game::RequestLoad() {
         game_plus_ = file->progress.game_plus;
         finishes_ = file->progress.finishes;
         gameplus_announced_ = file->progress.gameplus_announced;
+        concept_seen_ = file->progress.concept_seen;
+        concept_completed_ = file->progress.concept_completed;
         floor_.SetFloorLevel(file->progress.floor);
         for (int i = 0; i < NazoManager::kCount; ++i) {
             const NazoId id = static_cast<NazoId>(i);

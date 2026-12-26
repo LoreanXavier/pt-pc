@@ -1,0 +1,5 @@
+# Close after the door has committed the checkpoint, before the first scare.
+sstep 36
+swait 50
+slog
+squit

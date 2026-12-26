@@ -1,0 +1,24 @@
+# Leave the classroom and cross the arch backwards. The moving wall
+# stays in view. Turn without taking a step toward the child.
+sstep 36
+swait 180
+sface 0.09 1.54 23
+sstick 0 1 445
+sface 1.93 0.37 6.2
+swait 170
+sface 0.09 1.42 16.68
+sstick 0 1 506
+slog
+sface 0.10 1.37 8.96
+sshot {shots}/look.png
+sstick 0 -1 164
+slog
+sshot {shots}/arch.png
+swait 22
+sshot {shots}/later.png
+sface -4.07 0.94 16.485
+swait 38
+slog
+sshot {shots}/turn.png
+swait 221
+squit

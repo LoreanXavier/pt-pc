@@ -86,6 +86,9 @@ int main() {
         p.checkpoints[1].flares = 3;
         p.checkpoints[1].score = 1800;
         p.checkpoints[1].weapons[1] = {1, 12, 45};
+        p.checkpoints[1].missions = 2;
+        p.checkpoints[1].bosses = 1;
+        p.checkpoints[1].paid = 640;
         const std::string line = p.Save();
         SurvivalProfile q;
         q.Load(line);
@@ -95,6 +98,13 @@ int main() {
         Check(q.checkpoints[1].wave == 11 && std::fabs(q.checkpoints[1].max_health - 120.0f) < 0.01f &&
               q.checkpoints[1].flares == 3 && q.checkpoints[1].weapons[1][2] == 45,
               "profile checkpoint roundtrip");
+        Check(q.checkpoints[1].missions == 2 && q.checkpoints[1].bosses == 1 && q.checkpoints[1].paid == 640,
+              "checkpoint keeps the missions, the bosses and the Credits already paid");
+        SurvivalProfile legacy;
+        legacy.Load("score=0:0:0:0:0;cp1=11,1:0:0/1:12:45,120,-,3,1800,40,9,200,120,7,900");
+        Check(legacy.checkpoints[1].wave == 11 && legacy.checkpoints[1].score == 1800 && legacy.checkpoints[1].paid == -1 &&
+              legacy.checkpoints[1].missions == 0,
+              "a checkpoint of 1.1.3 still loads");
         SurvivalProfile garbage;
         garbage.Load("!!!corrupt;;;profile=bad|||\x01");
         Check(garbage.checkpoints[0].wave == 0 && garbage.best_score[0] == 0, "profile tolerates corrupt input");

@@ -16,9 +16,10 @@ layout(location = 0) out vec4 out_color;
 
 void main() {
     Material m = materials[draw.ids.y];
-    float alpha = (m.flags & MAT_CONSTANT_COLOR) != 0u ? 1.0 : texture(PT_TEX2D(m.albedo), in_uv0).a;
+    float bias = ConceptMipBias(m, 0.0);
+    float alpha = (m.flags & MAT_CONSTANT_COLOR) != 0u ? 1.0 : ConceptAlphaValue(m, texture(PT_TEX2D(m.albedo), in_uv0, bias).a);
     vec4 dither = MeshDither(gl_FragCoord.xy, frame.views[draw.ids.x].temporal);
-    if (draw.tint.a - dither.x < 0.0 || alpha - m.params.x * AlphaReference(m.flags, dither) < 0.0) {
+    if (draw.tint.a - dither.x < 0.0 || alpha - m.params.x * ConceptAlphaRef(m, dither) < 0.0) {
         discard;
     }
     vec2 d = (in_current.xy / in_current.w - in_previous.xy / in_previous.w) * 0.5 * vec2(1920.0 / 128.0, 1080.0 / 128.0);

@@ -531,7 +531,7 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
     std::vector<D3D12_GPU_VIRTUAL_ADDRESS> blas(casters.size(), 0);
     for (size_t i = 0; i < casters.size(); ++i) {
         const RtCaster& c = casters[i];
-        if (c.skin_base == gpu::kInvalid) {
+        if (c.skin_base == gpu::kInvalid && !c.dynamic_vertices) {
             if (const Blas* b = StaticBlas(cl, *c.mesh, c.submesh, jobs)) {
                 blas[i] = b->address;
             }
@@ -597,6 +597,7 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
             BackOff("the skinned positions");
         }
     }
+    D3D12_GPU_VIRTUAL_ADDRESS positions_va = 0;
     if (positions_ready) {
         BufferRecord* positions = Rec<BufferRecord>(slot.positions.buffer);
         for (const SkinGroup& g : groups) {
@@ -618,7 +619,9 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
             stats_.skinned_vertices += g.count;
         }
         cl.Transition(*positions, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        const D3D12_GPU_VIRTUAL_ADDRESS positions_va = positions->resource->GetGPUVirtualAddress();
+        positions_va = positions->resource->GetGPUVirtualAddress();
+    }
+    {
         struct Pending {
             size_t caster = 0;
             BuildJob job;
@@ -627,22 +630,46 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
         };
         std::vector<Pending> pending;
         uint64_t storage = 0;
+        std::unordered_map<const SubMesh*, size_t> posed;
+        std::vector<std::pair<size_t, size_t>> copies;
         for (size_t i = 0; i < casters.size(); ++i) {
-            if (group_of[i] < 0) {
+            const RtCaster& c = casters[i];
+            const bool is_skinned = group_of[i] >= 0 && positions_ready;
+            const bool is_dyn_vb = c.skin_base == gpu::kInvalid && c.dynamic_vertices;
+            if (!is_skinned && !is_dyn_vb) {
                 continue;
             }
-            const RtCaster& c = casters[i];
-            const SkinGroup& g = groups[group_of[i]];
             const SubMesh& sub = c.mesh->submeshes[c.submesh];
             const uint32_t primitives = sub.index_count / 3;
             const BufferRecord* indices = Rec<BufferRecord>(c.mesh->indices.buffer);
-            if (primitives == 0 || sub.vertex_offset < 0 || static_cast<uint32_t>(sub.vertex_offset) >= g.count || !indices) {
+            if (primitives == 0 || sub.vertex_offset < 0 || !indices) {
                 continue;
             }
             Pending p;
             p.caster = i;
-            p.job.geometry = Triangles(positions_va + g.offset + uint64_t(sub.vertex_offset) * 12, 12, g.count - static_cast<uint32_t>(sub.vertex_offset),
-                                       indices->resource->GetGPUVirtualAddress() + uint64_t(sub.first_index) * sizeof(uint32_t), primitives * 3);
+            if (is_skinned) {
+                const SkinGroup& g = groups[group_of[i]];
+                if (static_cast<uint32_t>(sub.vertex_offset) >= g.count) {
+                    continue;
+                }
+                p.job.geometry = Triangles(positions_va + g.offset + uint64_t(sub.vertex_offset) * 12, 12, g.count - static_cast<uint32_t>(sub.vertex_offset),
+                                           indices->resource->GetGPUVirtualAddress() + uint64_t(sub.first_index) * sizeof(uint32_t), primitives * 3);
+            } else {
+                const uint32_t vcount = static_cast<uint32_t>(c.mesh->vertices.size / sizeof(Vertex));
+                const BufferRecord* vertices = Rec<BufferRecord>(c.mesh->vertices.buffer);
+                if (vcount == 0 || static_cast<uint32_t>(sub.vertex_offset) >= vcount || !vertices) {
+                    continue;
+                }
+                if (const auto [it, first] = posed.try_emplace(&sub, i); !first) {
+                    copies.emplace_back(i, it->second);
+                    continue;
+                }
+                MeshRead(cl, *c.mesh);
+                p.job.geometry = Triangles(vertices->resource->GetGPUVirtualAddress() + uint64_t(sub.vertex_offset) * sizeof(Vertex), sizeof(Vertex),
+                                           vcount - static_cast<uint32_t>(sub.vertex_offset),
+                                           indices->resource->GetGPUVirtualAddress() + uint64_t(sub.first_index) * sizeof(uint32_t), primitives * 3);
+                stats_.skinned_vertices += vcount;
+            }
             p.job.desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
             p.job.desc.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
             p.job.desc.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
@@ -656,7 +683,7 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
             storage += p.size;
             pending.push_back(p);
         }
-        if (!pending.empty() && EnsureRaw(slot, slot.dynamic_storage, storage, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, "skinned BLAS")) {
+        if (!pending.empty() && EnsureRaw(slot, slot.dynamic_storage, storage, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, "dynamic BLAS")) {
             const D3D12_GPU_VIRTUAL_ADDRESS base = slot.dynamic_storage.resource->GetGPUVirtualAddress();
             for (Pending& p : pending) {
                 p.job.desc.DestAccelerationStructureData = base + p.offset;
@@ -664,8 +691,9 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
                 jobs.push_back(p.job);
                 ++stats_.skinned_instances;
             }
+            for (const auto& [copy, original] : copies) blas[copy] = blas[original];
         } else if (!pending.empty()) {
-            BackOff("the skinned BLAS");
+            BackOff("the dynamic BLAS");
         }
     }
 
@@ -724,7 +752,7 @@ bool D3D12RayTracing::Build(gpu::CommandList& cmd, uint32_t slot_index, std::spa
 
     if (!jobs.empty() && !RunJobs(cl, list.Get(), slot, jobs)) {
         for (size_t i = 0; i < casters.size(); ++i) {
-            if (casters[i].skin_base != gpu::kInvalid) blas[i] = 0;
+            if (casters[i].skin_base != gpu::kInvalid || casters[i].dynamic_vertices) blas[i] = 0;
         }
         effects_blas = 0;
         stats_.effect_triangles = 0;

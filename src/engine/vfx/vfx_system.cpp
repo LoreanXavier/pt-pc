@@ -630,6 +630,26 @@ void System::GenerateSlots(Instance& inst, const EffectDef& def, int32_t index, 
     }
 }
 
+namespace {
+void DaylightMote(glm::vec3 birth, float age, float life, bool infinite, glm::vec3& pos, glm::vec4& scale, glm::vec4& color) {
+    const float phase = glm::dot(birth, glm::vec3(43.18f, 69.51f, 31.76f));
+    const float size = 0.5f + 0.5f * std::sin(phase * 3.27f);
+    const float current = phase + age * (0.42f + 0.11f * size);
+    pos = birth + glm::vec3(0.057f * std::cos(current), 0.07f * std::sin(1.33f * current),
+                            0.048f * std::sin(phase + current * 0.8f));
+    const float diameter = 0.017f + 0.014f * size;
+    scale.x = scale.y = diameter;
+    const float fade = infinite ? glm::smoothstep(0.0f, 1.0f, age)
+                                : glm::smoothstep(0.0f, std::min(0.85f, life * 0.42f), std::min(age, life - age));
+    const float light = 0.5f + 0.5f * std::cos(phase * 2.15f + 0.62f * current);
+    color = glm::vec4(0.78f, 0.91f, 1.0f, fade * (0.022f + 0.040f * light) * (0.65f + 0.35f * size));
+}
+
+bool HangingDust(const EffectDef& def) {
+    return def.name.find("dstptlviw") != std::string::npos || def.name.find("dstcomviw") != std::string::npos;
+}
+}
+
 void System::Spawn(Instance& inst, size_t shape_index, int count, const ViewInfo& view) {
     const EffectDef& def = *inst.def;
     const ShapeDef& shape = def.shapes[shape_index];
@@ -653,6 +673,10 @@ void System::Spawn(Instance& inst, size_t shape_index, int count, const ViewInfo
         p.spawn_world = inst.world;
         p.spawn_camera = glm::mat4(glm::vec4(view.right, 0.0f), glm::vec4(view.up, 0.0f),
                                    glm::vec4(view.forward, 0.0f), glm::vec4(view.position, 1.0f));
+        if (dust_anchor_ && HangingDust(def)) {
+            const glm::vec3 r(Random01(dust_rng_), Random01(dust_rng_), Random01(dust_rng_));
+            p.spawn_camera = glm::translate(glm::mat4(1.0f), *dust_anchor_ + (r * 2.0f - 1.0f) * dust_half_);
+        }
         if (shape.particle_random) {
             p.random = static_cast<uint16_t>(XorShift(state.particle_rng));
         }
@@ -905,7 +929,7 @@ glm::vec4 System::Eval(const EvalContext& c, int32_t index) const {
             up = glm::vec3(0.0f, 1.0f, 0.0f);
             right = glm::normalize(glm::cross(forward, up));
         }
-        const glm::vec3 center = eye + right * e.v0.x + up * e.v0.y + forward * e.v0.z;
+        const glm::vec3 center = c.anchored ? eye : eye + right * e.v0.x + up * e.v0.y + forward * e.v0.z;
         const glm::vec3 input = (e.flags & 2u) ? right * q.x + up * q.y + forward * q.z : glm::mat3(c.world) * q;
         return glm::vec4(center + input, 0.0f);
     }
@@ -1030,6 +1054,16 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
     c.def = &def;
     c.inst = &inst;
     c.view = &view;
+    const bool hanging_dust = HangingDust(def);
+    ViewInfo anchor = view;
+    if (dust_anchor_ && hanging_dust) {
+        anchor.position = *dust_anchor_;
+        anchor.right = glm::vec3(1.0f, 0.0f, 0.0f);
+        anchor.up = glm::vec3(0.0f, 1.0f, 0.0f);
+        anchor.forward = glm::vec3(0.0f, 0.0f, 1.0f);
+        c.view = &anchor;
+        c.anchored = true;
+    }
     c.effect_time = inst.frame / kFrameRate;
     c.effect_ratio = Saturate(inst.frame / static_cast<float>(def.all_frame));
     const MaterialDef& m = shape.material;
@@ -1106,7 +1140,8 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
     Draw draw;
     draw.layer = shape.kind == ShapeKind::Sprite2D ? Layer::Screen : Layer::World;
     draw.blend = m.blend;
-    if (glowing_dust_ && (inst.def->name.find("dstptlviw") != std::string::npos || inst.def->name.find("dstcomviw") != std::string::npos)) draw.blend = BlendMode::Add;
+    if (glowing_dust_ && hanging_dust) draw.blend = BlendMode::Add;
+    const bool dust_gain = hanging_dust && (dust_size_ != 1.0f || dust_alpha_ != 1.0f);
     draw.first = static_cast<uint32_t>(out.quads.size());
     draw.priority = static_cast<int32_t>(shape.priority);
     draw.cull = mesh && shape.cull_face;
@@ -1157,7 +1192,7 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
     using LitRef = BuildLitRef;
     std::vector<LitRef>& lit_refs = build_lit_refs_;
     lit_refs.clear();
-    const bool block_lit = m.kind == MaterialKind::Lit && static_cast<bool>(light_block_);
+    const bool block_lit = !c.anchored && m.kind == MaterialKind::Lit && static_cast<bool>(light_block_);
     const bool liquid_block = m.kind == MaterialKind::Liquid && static_cast<bool>(light_block_);
     const bool any_block = block_lit || liquid_block;
     items.reserve(state.particles.size());
@@ -1173,10 +1208,18 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
         const glm::vec3 local = glm::vec3(Eval(c, shape.attr[kPosition]));
         glm::vec3 world_pos = shape.world_position ? local : TransformPoint(c.world, local);
         c.position = world_pos;
-        const glm::vec4 scale = shape.attr[kScale] >= 0 ? Eval(c, shape.attr[kScale]) : glm::vec4(1.0f);
+        glm::vec4 scale = shape.attr[kScale] >= 0 ? Eval(c, shape.attr[kScale]) : glm::vec4(1.0f);
         const glm::vec4 rot = shape.attr[kRotation] >= 0 ? Eval(c, shape.attr[kRotation]) : glm::vec4(0.0f);
         const glm::vec4 uv = shape.attr[kUv] >= 0 ? Eval(c, shape.attr[kUv]) : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
         glm::vec4 color = shape.attr[kColor] >= 0 ? Eval(c, shape.attr[kColor]) : glm::vec4(1.0f);
+        if (c.anchored) {
+            DaylightMote(glm::vec3(p.spawn_camera[3]), p.age, p.life, p.infinite, world_pos, scale, color);
+        }
+        if (dust_gain) {
+            scale.x *= dust_size_;
+            scale.y *= dust_size_;
+            color.a *= dust_alpha_;
+        }
         if (mesh) {
             color = WrapUnorm8(color);
         } else {
@@ -1254,7 +1297,7 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
         q.uv = glm::vec4(uv.x, uv.y, uv.x + uv.z, uv.y + uv.w);
         q.uv_next = q.uv;
         float blend_weight = 0.0f;
-        if (m.anime_blend) {
+        if (m.anime_blend && !c.anchored) {
             const uint32_t total = m.anime_w * m.anime_h;
             const float f = std::max(0.0f, c.age * m.anime_fps);
             const uint32_t f0 = static_cast<uint32_t>(f) % total;
@@ -1273,7 +1316,10 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
         glm::vec3 rgb = glm::vec3(color);
         glm::vec3 unlit(0.0f);
         glm::vec4 quad_luminance = luminance;
-        if (block_lit) {
+        if (c.anchored) {
+            q.uv = q.uv_next = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+            flags = (flags & kQuadSoft) | kQuadExposure | kQuadDaylightMote;
+        } else if (block_lit) {
             lit_refs.push_back({items.size(), items.size(), rgb, world_pos});
         } else if (m.kind == MaterialKind::Lit || m.kind == MaterialKind::Liquid) {
             LightingSample light{glm::vec3(1.0f), glm::vec3(0.0f)};
@@ -1306,6 +1352,10 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
         }
         q.color = glm::vec4(rgb, color.a);
         q.params = glm::vec4((flags & kQuadSoft) ? 1.0f / m.soft_factor : 0.0f, m.fade_near, m.fade_far, blend_weight);
+        if (c.anchored && dust_fade_.y > 0.0f) {
+            q.params.y = dust_fade_.x;
+            q.params.z = dust_fade_.y;
+        }
         q.luminance = quad_luminance;
         q.extra = glm::vec4(m.reflection, m.kind == MaterialKind::Liquid && !m.opaque ? 2.0f * m.refraction : m.refraction, m.roughness, unlit.b);
         q.info = glm::uvec4(texture, flags, cube, glm::packHalf2x16(glm::vec2(unlit.r, unlit.g)));
@@ -1414,6 +1464,11 @@ void System::BuildShape(const Instance& inst, const glm::mat4& world, const Shap
         out.quads.push_back(it.quad);
     }
     draw.count = static_cast<uint32_t>(out.quads.size()) - draw.first;
+    if (hanging_dust && dust_light_ != 1.0f) {
+        for (uint32_t q = draw.first; q < draw.first + draw.count; ++q) {
+            out.quads[q].color = glm::vec4(glm::vec3(out.quads[q].color) * dust_light_, out.quads[q].color.a);
+        }
+    }
     if (smoke_light_ != 1.0f && inst.def->name.find("_smk") != std::string::npos) {
         for (uint32_t q = draw.first; q < draw.first + draw.count; ++q) {
             out.quads[q].color = glm::vec4(glm::vec3(out.quads[q].color) * smoke_light_, out.quads[q].color.a);

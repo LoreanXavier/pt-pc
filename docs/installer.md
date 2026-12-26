@@ -122,7 +122,7 @@ delisted in 2015, so in practice the source is a console that still has it insta
 
 1. The destination is checked: no junctions or symbolic links in it or above it. An empty name or a folder that holds
    something else is refused; an existing install is updated in place (next section).
-2. At least 3 GB free (1 GB for an update that keeps the game archives).
+2. At least 4 GB free (2 GB for an update that keeps the game archives).
 3. A staging folder `.pt-install-<id>` next to the destination receives the payload (runtime and helper).
 4. The game archives go to `staging/CUSA01127/`: the helper extracts them from a PKG, or setup copies them from a folder.
    Only `chunk1.psarc`, `texture.qar` and `pathid_list_ps4.bin` are written, under these names whatever the release calls

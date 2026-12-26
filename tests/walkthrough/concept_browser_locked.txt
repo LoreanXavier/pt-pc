@@ -1,0 +1,5 @@
+# New Game+ 3 is not finished yet: the concept entry stays locked while the loops of a finished game are open.
+swait 300
+sexpect unlocked 17 1
+sexpect unlocked 18 0
+slog

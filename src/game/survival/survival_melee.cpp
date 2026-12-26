@@ -159,7 +159,9 @@ void SurvivalNight::MeleeHit(const Camera& camera) {
         }
         const float amount = melee_pipe_ ? 230.0f : 12.0f;
         const bool head = melee_pipe_ && e.kind != SurvivalEnemyKind::Crawler && Rand() < 0.35f;
+        const int headshots = headshots_;
         Damage(e, amount, eye, chest, dir, head, false);
+        headshots_ = headshots;
         Play(melee_pipe_ ? thud_ : hit_, &chest, melee_pipe_ ? 2.0f : 0.0f, melee_pipe_ ? 0.95f + 0.15f * SoundRand() : 1.2f);
         ++struck;
     }

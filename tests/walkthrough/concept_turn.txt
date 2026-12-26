@@ -1,0 +1,17 @@
+# Take the sideways escape while looking slightly down and off-axis.
+# The quarter turn must keep the pitch and rotate the view with the run.
+sstep 36
+swait 10
+sconcept_state toys_live 0
+swait 4
+sface -4.07 0.94 16.485
+swait 42
+sshot {shots}/gaze.png
+swait 342
+sface 10 -0.25 16.86
+slog
+sstick 0 1 96
+slog
+sshot {shots}/straight.png
+swait 4
+squit

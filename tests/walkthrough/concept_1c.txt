@@ -1,0 +1,15 @@
+sstep 36
+swait 30
+slog
+goto 0.35 0.0 6.42 600
+swait 90
+slog
+sface 2.002 0.24 6.20
+swait 30
+szoom 1
+swait 120
+slog
+szoom 0
+swait 240
+slog
+squit

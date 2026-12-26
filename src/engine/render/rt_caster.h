@@ -15,6 +15,7 @@ struct RtCaster {
     glm::mat4 transform{1.0f};
     uint32_t material = 0;
     uint32_t skin_base = gpu::kInvalid;
+    bool dynamic_vertices = false;
     uint8_t mask = 3;
     bool alpha_test = false;
     bool double_sided = false;

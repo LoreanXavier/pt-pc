@@ -19,6 +19,7 @@
 #include "game/player.h"
 #include "game/run_stride.h"
 #include "game/survival/survival.h"
+#include "game/survival/survival_finish.h"
 #include "game/survival/survival_models.h"
 
 namespace pt::game {
@@ -79,9 +80,9 @@ struct Sights {
 const Sights& SightsOf(SurvivalWeapon w) {
     static const Sights kSights[] = {
         {0.3f, {0.16f, -0.15f, 0.36f}},
-        {0.47f, {0.105f, -0.115f, 0.38f}},
+        {0.47f, {0.098f, -0.100f, 0.315f}, 0.0f, {0.02f, 0.05f, -0.16f}},
         {0.34f, {0.12f, -0.16f, 0.17f}, 1.0f, {0.035f, 0.03f, -0.1f}, 0.03f},
-        {0.49f, {0.115f, -0.135f, 0.41f}, 0.15f, {-0.05f, 0.075f, -0.10f}},
+        {0.49f, {0.108f, -0.118f, 0.345f}, 0.15f, {-0.04f, 0.055f, -0.16f}},
         {0.36f, {0.12f, -0.16f, 0.17f}, 1.0f, {0.035f, 0.03f, -0.1f}},
         {0.34f, {0.12f, -0.16f, 0.17f}, 1.0f, {0.035f, 0.03f, -0.1f}},
     };
@@ -128,13 +129,13 @@ glm::mat4 SurvivalNight::FirstPersonWeapon(const Camera& camera) const {
         at += pose.at;
         turn = turn * glm::quat_cast(glm::mat3(TurnXyz(pose.turn)));
     }
-    if (weapon_ == SurvivalWeapon::Handgun && reload_timer_ > 0.0f && reload_from_empty_) {
-        const float t = reload_length_ - reload_timer_;
-        if (t >= 1.1f) turn = turn * glm::angleAxis(-0.12f * std::exp(-(t - 1.1f) * 14.0f), glm::vec3(1, 0, 0));
+    if (gun_.tilt > 0.0f && !hud_.dead) {
+        const float w = Smooth(gun_.tilt) * (SurvivalCycled(weapon_) ? 1.0f : Smooth(gun_.reload_at / 0.15f) * Smooth((1.0f - gun_.reload_at) / 0.15f));
+        at += glm::vec3(0.0035f * std::sin(time_ * 1.9f + 0.6f), 0.0045f * std::sin(time_ * 2.7f), 0.0f) * w;
+        turn = turn * glm::angleAxis(0.022f * std::sin(time_ * 2.2f) * w, glm::vec3(1, 0, 0)) * glm::angleAxis(0.034f * std::sin(time_ * 1.6f + 1.1f) * w, glm::vec3(0, 0, 1));
     }
-    if (reload_timer_ > 0.0f && reload_length_ > 0.05f) {
-        const ReloadStyle rstyle = ActiveReloadStyle();
-        const float p = std::clamp(1.0f - reload_timer_ / reload_length_, 0.0f, 1.0f);
+    ReloadStyle rstyle = ReloadStyle::Standard;
+    if (float p = 0.0f; StyleAt(rstyle, p)) {
         if (rstyle == ReloadStyle::Tactical) {
             const float env = Smooth(p / 0.14f) * Smooth((1.0f - p) / 0.16f);
             const float snap = p > 0.76f && p < 0.96f ? std::sin(((p - 0.76f) / 0.20f) * kPi) : 0.0f;
@@ -206,7 +207,7 @@ glm::mat4 SurvivalNight::FirstPersonWeapon(const Camera& camera) const {
                             : SurvivalLongGun(weapon_) && model.body ? glm::vec3(0.0f, model.sight_rear.y - 0.08f, model.body->bounds_min.z + 0.015f)
                                                                      : glm::vec3(0.0f);
     at += turn * (about - climb * about);
-    turn = turn * climb;
+    turn = turn * climb * glm::angleAxis(gun_twist_.x, glm::vec3(0, 1, 0)) * glm::angleAxis(gun_twist_.y, glm::vec3(0, 0, 1));
     return view * glm::translate(glm::mat4(1.0f), at) * glm::mat4_cast(turn);
 }
 
@@ -581,7 +582,7 @@ bool SurvivalNight::ThirdPersonSupport(const Camera& camera, glm::vec3& point, g
         return true;
     }
     if (reload_timer_ > 0.0f) {
-        const float t = reload_length_ - reload_timer_;
+        const float t = ReloadSeconds();
         if (weapon_ == SurvivalWeapon::Handgun) {
             const float seat = reload_from_empty_ ? 0.62f : 0.6f;
             if (t < 0.22f || t > seat + 0.12f) return false;
@@ -1005,9 +1006,8 @@ glm::mat4 SurvivalNight::DrawnWeaponTransform(const Camera& camera) const {
     const Player& player = game_.GetPlayer();
     if (glm::mat4 rhand_model(1.0f); player.BoneModel("SKL_023_RHAND", rhand_model)) {
         glm::mat4 welded = player.PoseTransform() * rhand_model * glm::inverse(ThirdPersonRightHandLocal());
-        if (reload_timer_ > 0.0f && reload_length_ > 0.05f) {
-            const ReloadStyle rstyle = ActiveReloadStyle();
-            const float p = std::clamp(1.0f - reload_timer_ / reload_length_, 0.0f, 1.0f);
+        ReloadStyle rstyle = ReloadStyle::Standard;
+        if (float p = 0.0f; StyleAt(rstyle, p)) {
             if (rstyle == ReloadStyle::Tactical) {
                 const float env = Smooth(p / 0.14f) * Smooth((1.0f - p) / 0.16f);
                 welded = welded * glm::rotate(glm::mat4(1.0f), 0.38f * env, glm::vec3(0, 0, 1));
@@ -1505,9 +1505,8 @@ void SurvivalNight::AddArmDraws(std::vector<DrawItem>& out, const Camera& camera
     const float keep_grip = player.right_grip;
     glm::mat4 hand_gun = gun;
     float stylized_release = 0.0f;
-    if (reload_timer_ > 0.0f && reload_length_ > 0.05f) {
-        const ReloadStyle rstyle = ActiveReloadStyle();
-        const float p = std::clamp(1.0f - reload_timer_ / reload_length_, 0.0f, 1.0f);
+    ReloadStyle rstyle = ReloadStyle::Standard;
+    if (float p = 0.0f; StyleAt(rstyle, p)) {
         if (rstyle == ReloadStyle::Gunslinger) {
             const float spin_u = Smooth(std::clamp((p - 0.64f) / 0.32f, 0.0f, 1.0f));
             const float lift = std::sin(spin_u * kPi);
@@ -2075,14 +2074,21 @@ void SurvivalNight::AddReloadItems(std::vector<DrawItem>& out, const glm::mat4& 
         break;
     case SurvivalWeapon::Double:
         for (const float side : {1.0f, -1.0f}) {
+            if (side < 0.0f && RoundsGoingIn() < 2) break;
             add(models_.drawn.shell, held * glm::translate(glm::mat4(1.0f), glm::vec3(side * 0.0115f, 0.0f, 0.0f)),
                 glm::translate(gun * BarrelsTurn(), model.ejection + glm::vec3(side * model.barrel_side, 0.0f, 0.0f)), glm::vec3(1.0f), side > 0.0f ? 0 : 1);
         }
         break;
-    case SurvivalWeapon::Magnum:
-        add(pose.spent > 0.5f ? models_.loader_empty.get() : models_.loader.get(), held,
-            glm::translate(gun, model.cylinder_axis + model.cylinder_swing * gun_.swing + glm::vec3(0.0f, 0.0f, -0.0105f)), glm::vec3(1.0f), 0);
+    case SurvivalWeapon::Magnum: {
+        const glm::mat4 home = glm::translate(gun, model.cylinder_axis + model.cylinder_swing * gun_.swing + glm::vec3(0.0f, 0.0f, -0.0105f));
+        add(models_.loader.get(), held, home, glm::vec3(1.0f), 0);
+        const int count = pose.spent > 0.5f ? 0 : RoundsGoingIn();
+        for (int i = 0; i < count; ++i) {
+            const glm::mat4 place = Rot(kPi / 3.0f * static_cast<float>(i), {0, 0, 1});
+            add(models_.loader_round.get(), held * place, home * place, glm::vec3(1.0f), 1 + static_cast<uint32_t>(i));
+        }
         break;
+    }
     default: break;
     }
 }
@@ -2130,6 +2136,14 @@ void SurvivalNight::AddGunDraws(std::vector<DrawItem>& out, const glm::mat4& gun
     }
     case SurvivalWeapon::Double: {
         draw(model.moving, gun * BarrelsTurn(), 1);
+        if (ReloadPose pose; reloading && ReloadNow(pose) && gun_.open > 0.05f) {
+            const int spent = Spec(weapon_).clip_size - weapons_[w].clip;
+            for (int i = 0; i < 2; ++i) {
+                const bool in = i >= spent || !gun_.cases_out || (i < RoundsGoingIn() && gun_.item_home && pose.item < 0.5f);
+                const float side = (i == 0 ? 1.0f : -1.0f) * model.barrel_side;
+                if (in) draw(models_.drawn.shell, glm::translate(gun * BarrelsTurn(), model.ejection + glm::vec3(side, 0.0f, 0.0f)), 3 + static_cast<uint64_t>(i));
+            }
+        }
         break;
     }
     case SurvivalWeapon::Magnum: {
@@ -2139,21 +2153,28 @@ void SurvivalNight::AddGunDraws(std::vector<DrawItem>& out, const glm::mat4& gun
         draw(model.moving, cylinder, 1);
         const glm::vec3 pivot = model.hammer_pivot;
         draw(model.hammer, glm::translate(gun, pivot) * Rot(-0.75f * gun_.hammer, {1, 0, 0}) * glm::translate(glm::mat4(1.0f), -pivot), 2);
-        if (ReloadPose pose; reloading && ReloadNow(pose) && (gun_.reload_at < model.reload.eject || pose.seat > 0.98f || pose.spent > 0.5f)) {
-            draw(models_.rounds.get(), glm::translate(gun, axis + swing) * Rot(gun_.cylinder, {0, 0, 1}), 3);
+        if (ReloadPose pose; reloading && ReloadNow(pose)) {
+            const int spent = Spec(weapon_).clip_size - weapons_[w].clip;
+            const bool new_in = gun_.item_home && (pose.seat > 0.98f || pose.spent > 0.5f);
+            for (int i = 0; i < 6; ++i) {
+                if (i < spent && gun_.cases_out && !(new_in && i < RoundsGoingIn())) continue;
+                draw(models_.chamber_round.get(), glm::translate(gun, axis + swing) * Rot(kPi / 3.0f * static_cast<float>(i), {0, 0, 1}), 5 + static_cast<uint64_t>(i));
+            }
         }
         break;
     }
     default: break;
     }
-    const int equipped_skin = game_.SurvivalProfileData().EquippedSkin(static_cast<int>(weapon_));
-    if (SurvivalSkin(equipped_skin).rarity == SkinRarity::Mythic) {
-        TextureManager& tm = game_.Models().Textures();
-        ApplyWeaponSkinAnimated(tm, model, equipped_skin, time_);
-        EmitMythicWeaponVfx(tm, models_, model, gun, equipped_skin, time_, hidden_views, hidden_views == 2, hidden_views != 2, 190.0f, out);
-    }
+    static const glm::vec3 finish = [] {
+        glm::vec3 k(1.0f);
+        if (const char* g = std::getenv("PT_SURVIVAL_FINISH")) std::sscanf(g, "%f %f %f", &k.x, &k.y, &k.z);
+        return k;
+    }();
+    const float lamps = 0.35f + 0.65f * StreetLightLevel();
+    AddGlowShells(game_.Models().Textures(), model, game_.SurvivalProfileData().EquippedSkin(static_cast<int>(weapon_)), time_, 160.0f * finish.z,
+                  (weapon_ == SurvivalWeapon::Magnum ? 60.0f : 28.0f) * lamps * finish.y, (weapon_ == SurvivalWeapon::Magnum ? 64.0f : 48.0f) * lamps * finish.x, false, out);
     if (muzzle_ > 0.0f && models_.flash) {
-        const float k = muzzle_size_ * (weapon_ == SurvivalWeapon::Handgun ? 0.8f : 1.25f) * (0.6f + 0.4f * muzzle_ / 0.05f);
+        const float k = muzzle_size_ * (weapon_ == SurvivalWeapon::Handgun ? 0.7f : 1.0f) * (0.6f + 0.4f * muzzle_ / 0.05f);
         draw(models_.flash.get(), glm::scale(glm::translate(gun, model.muzzle) * Rot(muzzle_roll_, {0, 0, 1}), glm::vec3(k, k, k * (0.8f + 0.4f * muzzle_size_))), 4);
     }
 }
@@ -2294,6 +2315,26 @@ void SurvivalNight::AddEffectQuads(vfx::RenderList& list, const Camera& camera) 
         }
     }
     for (const Debris& d : debris_) {
+        if (d.kind != Debris::Kind::Smoke || d.age >= d.life) continue;
+        const float t = d.age / std::max(d.life, 1e-3f), turn = d.spin.z + 0.5f * t;
+        const float width = d.size * (0.30f + 0.70f * std::sqrt(t));
+        const glm::vec3 along = (camera.Right() * std::cos(turn) + camera.Up() * std::sin(turn)) * width;
+        const glm::vec3 across = (camera.Up() * std::cos(turn) - camera.Right() * std::sin(turn)) * width;
+        vfx::Quad q;
+        for (int corner = 0; corner < 4; ++corner) {
+            const float u = (corner & 1) != 0 ? 0.5f : -0.5f, v = (corner & 2) != 0 ? -0.5f : 0.5f;
+            q.corner[corner] = glm::vec4(d.position + along * u + across * v, 1.0f);
+        }
+        q.uv = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        q.uv_next = q.uv;
+        const float fire = 1.6f * std::exp(-d.age / 0.035f);
+        q.color = glm::vec4(glm::vec3(0.215f, 0.205f, 0.190f) * d.spin.x + glm::vec3(1.0f, 0.45f, 0.14f) * fire, 0.46f * std::min(d.spin.x, 1.0f) * std::pow(1.0f - t, 1.5f));
+        q.params = glm::vec4(1.0f / 0.06f, 0.0f, 0.0f, 0.0f);
+        q.info = glm::uvec4(models_.mist_texture, vfx::kQuadSoft, vfx::kNoTexture, 0u);
+        list.quads.push_back(q);
+        depth = std::max(depth, glm::dot(d.position - camera.position, camera.Forward()));
+    }
+    for (const Debris& d : debris_) {
         if (d.kind != Debris::Kind::Mist || d.age >= d.life) continue;
         const float t = std::clamp(d.age / std::max(d.life, 1e-3f), 0.0f, 1.0f);
         const float width = d.size * (0.55f + 0.45f * std::sqrt(t));
@@ -2378,6 +2419,37 @@ void SurvivalNight::AddEffectQuads(vfx::RenderList& list, const Camera& camera) 
             const float fade = Smooth(t / 0.14f) * std::pow(1.0f - t, 1.35f);
             add_halo(d.position, d.size * (0.75f + 0.55f * t), glm::vec4(0.35f, 2.35f, 0.95f, 0.72f * fade), 0.08f);
             add_halo(d.position, d.size * 2.2f, glm::vec4(0.14f, 0.95f, 0.38f, 0.26f * fade), 0.16f);
+        }
+        if (shot_age_ < 0.13f && weapon_ != SurvivalWeapon::Flashlight) {
+            const glm::mat4 gun = BodyHoldsGun() ? DrawnWeaponTransform(camera) : WeaponTransform(camera);
+            const glm::vec3 muzzle(gun * glm::vec4(models_.guns[static_cast<size_t>(weapon_)].muzzle, 1.0f)), bore = glm::normalize(glm::vec3(gun[2]));
+            const bool shells = weapon_ == SurvivalWeapon::Shotgun || weapon_ == SurvivalWeapon::Double;
+            const float size = muzzle_size_ * (shells ? 1.45f : weapon_ == SurvivalWeapon::Handgun ? 0.78f : 1.15f);
+            const float k = std::exp(-shot_age_ / 0.032f), open = 0.75f + 0.5f * std::min(1.0f, shot_age_ / 0.03f);
+            const auto streak = [&](const glm::vec3& from, const glm::vec3& along, float width, const glm::vec4& color) {
+                const glm::vec3 across = glm::normalize(glm::cross(along, camera.position - from)) * width;
+                vfx::Quad q;
+                for (int corner = 0; corner < 4; ++corner) {
+                    const float u = (corner & 1) != 0 ? 1.0f : 0.0f, v = (corner & 2) != 0 ? -0.5f : 0.5f;
+                    q.corner[corner] = glm::vec4(from + along * u + across * v, 1.0f);
+                }
+                q.uv = glm::vec4(0.5f, 0.0f, 1.0f, 1.0f);
+                q.uv_next = q.uv;
+                q.color = color;
+                q.params = glm::vec4(1.0f / 0.01f, 0.0f, 0.0f, 0.0f);
+                q.info = glm::uvec4(models_.flare_glow_texture, vfx::kQuadSoft, vfx::kNoTexture, 0u);
+                list.quads.push_back(q);
+            };
+            add_halo(muzzle + bore * 0.03f, 0.17f * size * open, glm::vec4(3.2f, 2.2f, 1.15f, k), 0.02f);
+            add_halo(muzzle + bore * 0.06f, 0.52f * size * open, glm::vec4(0.85f, 0.34f, 0.095f, 0.85f * k), 0.05f);
+            add_halo(muzzle + bore * 0.10f, 1.9f * size, glm::vec4(0.20f, 0.080f, 0.024f, 0.5f * k), 0.15f);
+            const int arms = shells ? 7 : 5;
+            for (int i = 0; i < arms; ++i) {
+                const float f = static_cast<float>(i), a = muzzle_roll_ + 6.2832f * f / static_cast<float>(arms) + 0.45f * std::sin(muzzle_roll_ * 7.0f + f * 2.6f);
+                const float length = (0.16f + 0.18f * (0.5f + 0.5f * std::sin(muzzle_roll_ * 5.0f + f * 4.1f))) * size * open;
+                streak(muzzle, (camera.Right() * std::cos(a) + camera.Up() * std::sin(a)) * length + bore * (0.5f * length), 0.042f * size, glm::vec4(3.4f, 1.55f, 0.48f, k));
+            }
+            streak(muzzle, bore * (0.46f * size * open), 0.11f * size, glm::vec4(2.4f, 1.15f, 0.38f, k));
         }
         const uint32_t glow_count = static_cast<uint32_t>(list.quads.size()) - glow_first;
         if (glow_count > 0) {
@@ -2508,7 +2580,8 @@ void SurvivalNight::AddDraws(std::vector<DrawItem>& out, const Camera& camera) {
             break;
         }
         case Debris::Kind::Mist:
-        case Debris::Kind::Heal: continue;
+        case Debris::Kind::Heal:
+        case Debris::Kind::Smoke: continue;
         case Debris::Kind::Spark: {
             mesh = models_.spark.get();
             const float l = glm::length(d.velocity);
@@ -2648,12 +2721,8 @@ void SurvivalNight::AddCarriedDraws(std::vector<DrawItem>& out, const Camera& ca
 }
 
 bool SurvivalNight::NearLitLamp(const glm::vec3& p, float radius) const {
-    if (StreetLightLevel() < 0.5f) return false;
-    for (size_t i = 0; i < kStreetLamps.size(); ++i) {
-        const glm::vec3& lamp = kStreetLamps[i];
-        if (LampAlive(i) > 0.5f && glm::distance(glm::vec2(lamp.x, lamp.z), glm::vec2(p.x, p.z)) < radius) return true;
-    }
-    return false;
+    const std::vector<glm::vec2> lamps = LitLamps();
+    return std::any_of(lamps.begin(), lamps.end(), [&](const glm::vec2& lamp) { return glm::distance(lamp, glm::vec2(p.x, p.z)) < radius; });
 }
 
 std::vector<glm::vec2> SurvivalNight::LitLamps() const {
@@ -3077,29 +3146,27 @@ void SurvivalNight::AddLights(SceneLighting& lighting) const {
         l.cast_shadow = false;
         lighting.lights.push_back(l);
     };
-    if (muzzle_ > 0.0f) {
-        const float k = muzzle_ / 0.05f;
+    if (shot_age_ < 0.16f && weapon_ != SurvivalWeapon::Flashlight) {
+        const float k = std::exp(-shot_age_ / 0.030f);
         static const float gain = [] { const char* g = std::getenv("PT_SURVIVAL_MUZZLE"); return g ? static_cast<float>(std::atof(g)) : 1.0f; }();
-        const float strength = (weapon_ == SurvivalWeapon::Handgun ? 220.0f : 380.0f) * gain;
-        point(kSourceBase + 1, muzzle_at_, glm::vec3(1.0f, 0.6f, 0.28f) * (strength * k), 7.0f, 1.0f);
+        const float strength = (weapon_ == SurvivalWeapon::Handgun ? 420.0f : weapon_ == SurvivalWeapon::Lever || weapon_ == SurvivalWeapon::Magnum ? 700.0f : 950.0f) * gain;
+        const Camera eye = game_.GetCamera();
+        point(kSourceBase + 1, muzzle_at_ + eye.Forward() * 0.35f + glm::vec3(0.0f, 0.12f, 0.0f), glm::vec3(1.0f, 0.6f, 0.28f) * (strength * k), 12.0f, 1.0f);
     }
     if (weapon_ != SurvivalWeapon::Flashlight && !hud_.dead && !caught_ && !waking_) {
         const int skin_id = game_.SurvivalProfileData().EquippedSkin(static_cast<int>(weapon_));
-        const SurvivalSkinDef& skin = SurvivalSkin(skin_id);
         float hover = 0.0f;
-        if (reload_timer_ > 0.0f && reload_length_ > 0.05f && ActiveReloadStyle() == ReloadStyle::Telekinetic) {
-            const float p = std::clamp(1.0f - reload_timer_ / reload_length_, 0.0f, 1.0f);
+        ReloadStyle style = ReloadStyle::Standard;
+        if (float p = 0.0f; StyleAt(style, p) && style == ReloadStyle::Telekinetic) {
             hover = Smooth((p - 0.05f) / 0.14f) * Smooth((0.95f - p) / 0.14f);
         }
-        const bool is_mythic = skin.rarity == SkinRarity::Mythic;
-        if (is_mythic || hover > 0.01f) {
+        const float glow = SkinGlow(skin_id).strength;
+        if (glow > 0.0f || hover > 0.01f) {
             const Camera cam = game_.ViewCamera(true);
             const glm::mat4 gw = BodyHoldsGun() ? DrawnWeaponTransform(cam) : WeaponTransform(cam);
             const glm::vec3 pos = glm::vec3(gw[3]) + glm::vec3(gw[2]) * 0.14f + glm::vec3(gw[1]) * 0.05f;
-            const glm::vec3 col = is_mythic ? MythicLiveColor(skin_id, time_) : skin.aura_color;
-            const float idle_pulse = 0.72f + 0.28f * std::sin(time_ * (skin_id == 54 ? 17.0f : 3.6f));
-            const float gain = (is_mythic ? 36.0f * idle_pulse : 0.0f) + 145.0f * hover * (0.80f + 0.20f * std::sin(time_ * 26.0f));
-            point(kSourceBase + 3, pos, col * gain, is_mythic ? 2.4f + 1.4f * hover : 3.6f, 1.0f);
+            const float gain = 7.0f * glow + 90.0f * hover * (0.80f + 0.20f * std::sin(time_ * 26.0f));
+            point(kSourceBase + 9, pos, SkinLightColour(skin_id, time_) * gain, 1.6f + 1.8f * hover, 1.0f);
         }
     }
     if (burst_light_ > 0.0f) {

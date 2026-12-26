@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 
 using namespace pt::game;
 
@@ -65,4 +66,9 @@ int main() {
     assert(highres_portrait.width == 2160 && highres_portrait.height == 3840);
     const PhotoExtent invalid = PhotoCaptureExtent(0, 0, PhotoAspectPreset::Off, PhotoResolution::FourK);
     assert(invalid.width == 0 && invalid.height == 0);
+    for (auto width : {640u, 1280u}) {
+        const auto crop = PhotoCropForAspect(width / 360.0f, 640.0f / 272.0f);
+        const auto shot = PhotoCaptureExtent(width, 360, crop, PhotoResolution::FourK);
+        assert(shot.width == 3840 && shot.height == 1632);
+    }
 }

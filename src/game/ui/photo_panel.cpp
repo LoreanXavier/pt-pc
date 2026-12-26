@@ -92,6 +92,7 @@ float LetterboxAspect(int choice) {
 }
 
 float PhotoSettings::AspectRatio(float source_aspect) const {
+    if (fixed_aspect > 0.0f) return fixed_aspect;
     return PhotoAspectRatio(static_cast<PhotoAspectPreset>(aspect), source_aspect);
 }
 
@@ -112,6 +113,7 @@ void PhotoPanel::Open(const PhotoSettings& defaults) {
         settings_ = defaults_;
         initialized_ = true;
     }
+    settings_.fixed_aspect = defaults_.fixed_aspect;
     normalize(settings_);
     cursor_ = 0;
     held_dirs_ = 0;
@@ -127,7 +129,7 @@ int PhotoPanel::Steps(int row) const {
         case kFocus: return static_cast<int>(std::size(kFocusSteps)) + 1;
         case kAperture: return static_cast<int>(std::size(kApertures)) + 1;
         case kExposure: return kExposureSteps;
-        case kAspect: return static_cast<int>(PhotoAspectPreset::Count);
+        case kAspect: return settings_.fixed_aspect > 0.0f ? 1 : static_cast<int>(PhotoAspectPreset::Count);
         case kGrid: return static_cast<int>(PhotoGrid::Count);
         case kResolution: return static_cast<int>(PhotoResolution::Count);
         case kFilter: return static_cast<int>(PhotoColorFilter::Count);
@@ -185,6 +187,7 @@ std::string PhotoPanel::ValueText(int row, int language) const {
         case kGrain: return on_off(s.grain);
         case kGrading: return on_off(s.grading);
         case kAspect: {
+            if (s.fixed_aspect > 0.0f) return std::format("{:.2f}:1", s.fixed_aspect);
             switch (static_cast<PhotoAspectPreset>(Value(row))) {
                 case PhotoAspectPreset::Cinema239: return "2.39:1";
                 case PhotoAspectPreset::Cinema185: return "1.85:1";
@@ -274,7 +277,9 @@ PhotoPanel::Action PhotoPanel::Update(GameAudio* audio, const Input& input, floa
     }
     held_dirs_ = input.held_dirs;
     if (act & (kRawUp | kRawDown)) {
-        cursor_ = ((cursor_ + ((act & kRawUp) ? -1 : 1)) % kRowCount + kRowCount) % kRowCount;
+        do {
+            cursor_ = ((cursor_ + ((act & kRawUp) ? -1 : 1)) % kRowCount + kRowCount) % kRowCount;
+        } while (cursor_ == kAspect && settings_.fixed_aspect > 0.0f);
         flash_frame_ = 0.0f;
         if (audio) {
             audio->PostEvent(kCursorSound, nullptr);
@@ -318,6 +323,7 @@ PhotoPanelView PhotoPanel::View(int language, const std::string& status, float s
         const int value = Value(row);
         const bool wrap = n == 2 || row == kSpeed || row == kAspect || row == kGrid || row == kResolution || row == kFilter;
         line.adjustable = n > 1;
+        line.locked = row == kAspect && settings_.fixed_aspect > 0.0f;
         line.can_decrease = wrap || value > 0;
         line.can_increase = wrap || value + 1 < n;
         line.selected = row == cursor_;

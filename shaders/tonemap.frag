@@ -123,5 +123,29 @@ void main() {
             }
         }
     }
+    if (pass.ids.y == 1u && pass.m[0].w > 0.5) {
+        vec3 g = max(graded, vec3(0.0));
+        float roll = clamp(pass.m[0].z, 0.0, 0.95);
+        if (roll > 0.001 && !hdr_output) {
+            float knee = mix(0.92, 0.56, roll);
+            vec3 over = max(g - vec3(knee), vec3(0.0));
+            vec3 compressed = vec3(knee) + (1.0 - knee) * (over / (over + vec3(1.0 - knee)));
+            g = mix(g, compressed, step(vec3(knee), g));
+        }
+        float mid_gamma = max(pass.m[1].w, 0.25);
+        g = pow(max(g, vec3(1.0e-5)), vec3(1.0 / mid_gamma));
+        float pivot = pass.m[2].w;
+        float contrast = pass.m[0].y;
+        g = max((g - vec3(pivot)) * contrast + vec3(pivot), vec3(0.0));
+        float l = Luma709(g);
+        g = mix(vec3(l), g, pass.m[0].x);
+        float hi_w = smoothstep(0.16, 0.72, clamp(l, 0.0, 1.0));
+        g *= mix(pass.m[1].rgb, pass.m[2].rgb, hi_w);
+        vec3 lift = pass.m[3].rgb;
+        g = lift + g * (vec3(1.0) - lift);
+        float burnt = pass.m[3].w * smoothstep(0.90, 0.995, min(c.r, min(c.g, c.b)));
+        g = mix(g, hdr_output ? vec3(max(Luma709(c), 1.0)) : vec3(1.0), burnt);
+        graded = hdr_output ? g : clamp(g, 0.0, 1.0);
+    }
     out_color = vec4(pass.f1.x > 0.0 && !hdr_output ? QuantizeDither(graded, pass.ids.y == 1u ? 17.0 : 0.0) : graded, Luma601(graded));
 }

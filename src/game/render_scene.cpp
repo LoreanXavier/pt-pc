@@ -1011,6 +1011,46 @@ float RenderSceneBuilder::FocusDistance(Game& game, const Camera& camera, float 
     return focus_;
 }
 
+static void BlendConceptScene(const SceneLighting& from, float t, SceneLighting& out) {
+    for (SceneLight& light : out.lights) {
+        const auto it = std::find_if(from.lights.begin(), from.lights.end(), [&](const SceneLight& l) { return l.id == light.id && l.name == light.name; });
+        if (it == from.lights.end() || it->type != light.type || glm::distance(it->position, light.position) > 1.0f) continue;
+        light.position = glm::mix(it->position, light.position, t);
+        if (const glm::vec3 d = glm::mix(it->direction, light.direction, t); glm::length(d) > 1e-3f) light.direction = glm::normalize(d);
+        light.intensity = glm::mix(it->intensity, light.intensity, t);
+    }
+    ScreenSettings& s = out.screen;
+    const ScreenSettings& f = from.screen;
+    for (size_t i = 0; i + 1 < s.concept_puffs.size(); i += 2) {
+        glm::vec4& ball = s.concept_puffs[i];
+        glm::vec4& glow = s.concept_puffs[i + 1];
+        for (size_t k = 0; k + 1 < f.concept_puffs.size(); k += 2) {
+            const glm::vec4& glow0 = f.concept_puffs[k + 1];
+            if (std::floor(glow0.w) != std::floor(glow.w)) continue;
+            if (glm::distance(glm::vec3(f.concept_puffs[k]), glm::vec3(ball)) <= 1.0f) {
+                ball = glm::mix(f.concept_puffs[k], ball, t);
+                glow = glm::mix(glow0, glow, t);
+            }
+            break;
+        }
+    }
+    s.concept_puff_phase = glm::mix(f.concept_puff_phase, s.concept_puff_phase, t);
+    if (f.concept_vol_density > 1e-5f && s.concept_vol_density > 1e-5f && f.concept_vol_noise_scale == s.concept_vol_noise_scale &&
+        glm::distance(f.concept_vol_center, s.concept_vol_center) <= 1.0f && std::abs(f.concept_vol_phase - s.concept_vol_phase) < 0.1f) {
+        s.concept_vol_density = glm::mix(f.concept_vol_density, s.concept_vol_density, t);
+        s.concept_vol_center = glm::mix(f.concept_vol_center, s.concept_vol_center, t);
+        s.concept_vol_extents = glm::mix(f.concept_vol_extents, s.concept_vol_extents, t);
+        s.concept_vol_albedo = glm::mix(f.concept_vol_albedo, s.concept_vol_albedo, t);
+        s.concept_vol_ambient = glm::mix(f.concept_vol_ambient, s.concept_vol_ambient, t);
+        s.concept_vol_light_gain = glm::mix(f.concept_vol_light_gain, s.concept_vol_light_gain, t);
+        s.concept_vol_phase = glm::mix(f.concept_vol_phase, s.concept_vol_phase, t);
+    }
+    if (f.concept_haze_scatter > 0.0f) s.concept_haze_scatter = glm::mix(f.concept_haze_scatter, s.concept_haze_scatter, t);
+    if (from.exposure.pinned && out.exposure.pinned && std::abs(from.exposure.pinned_ev - out.exposure.pinned_ev) < 0.5f) {
+        out.exposure.pinned_ev = glm::mix(from.exposure.pinned_ev, out.exposure.pinned_ev, t);
+    }
+}
+
 void RenderSceneBuilder::Build(Game& game, const Camera& camera, float dt, SceneLighting& out, const TickBlend* blend) {
     static const bool profile = std::getenv("PT_BUILD_PROFILE") != nullptr;
     using clock = std::chrono::steady_clock;
@@ -1021,6 +1061,52 @@ void RenderSceneBuilder::Build(Game& game, const Camera& camera, float dt, Scene
     out = SceneLighting{};
     out.valid = true;
     LoadResidentSettings(game);
+    if (game.ConceptActive()) {
+        out.reflection_texture = resident_.reflection_texture;
+        out.exposure = resident_.defaults;
+        out.screen.grain_offset = game.Effects().grain_offset;
+        out.screen.zoom = game.GetPlayer().zoom;
+        game.Concept()->ApplyLighting(out);
+        if (blend && blend->concept_scene.valid && blend->t < 1.0f) {
+            BlendConceptScene(blend->concept_scene, blend->t, out);
+        }
+        if (out.screen.depth_of_field && game.Concept()->HasDofFocusTarget()) {
+            const float target = std::clamp(glm::distance(camera.position, game.Concept()->DofFocusTarget()), 0.35f, 18.0f);
+            out.screen.focus_distance = target;
+            focus_ = target;
+            focus_eye_ = camera.position;
+            focus_forward_ = camera.Forward();
+            focus_valid_ = true;
+        } else if (out.screen.depth_of_field && out.screen.focus_distance <= 0.0f) {
+            constexpr float kRayStart = 0.1f;
+            RayHit hit;
+            float target = 6.0f;
+            if (game.Concept()->Collision().Raycast(camera.position + camera.Forward() * kRayStart, camera.Forward(), 40.0f, hit)) {
+                target = hit.distance + kRayStart;
+            }
+            target = std::clamp(target, 0.5f, 18.0f);
+            const bool cut = !focus_valid_ || glm::distance(camera.position, focus_eye_) > 3.0f ||
+                             glm::dot(camera.Forward(), focus_forward_) < 0.7071f;
+            focus_eye_ = camera.position;
+            focus_forward_ = camera.Forward();
+            focus_valid_ = true;
+            const float k = cut ? 1.0f : 1.0f - std::exp(-dt * 8.0f);
+            focus_ += (target - focus_) * k;
+            out.screen.focus_distance = focus_;
+        }
+        if (game.Demos().IsAnyPlaying()) {
+            const bool blended = blend && blend->t < 1.0f;
+            for (const DemoLight& light : game.Demos().Lights()) {
+                AddDemoLight(light, blended ? blend : nullptr, out);
+            }
+            ApplyDemoCamera(game, out);
+        }
+        if (game.Effects().ev_pinned) {
+            out.exposure.pinned = true;
+            out.exposure.pinned_ev = game.Effects().pinned_ev;
+        }
+        return;
+    }
     stamp();
     Vfs& vfs = game.GetVfs();
     game.Stages().ForEachStage(

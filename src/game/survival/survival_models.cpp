@@ -1,4 +1,5 @@
 #include "game/survival/survival_models.h"
+#include "game/survival/survival_finish.h"
 #include "game/survival/survival_skins.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -855,7 +857,7 @@ Materials MakeMaterials(TextureManager& textures) {
         f.flags = gpu::kMatGlowClip;
         f.albedo = MuzzleFlashTexture(textures, side);
         f.albedo_factor = glm::vec4(1.0f);
-        f.params = glm::vec4(0.0f, 420.0f, 0.0f, 3.0f);
+        f.params = glm::vec4(0.0f, 150.0f, 0.0f, 3.0f);
         (side ? m.flash_side : m.flash_front) = textures.AddMaterial(f);
     }
     m.mist_texture = MistTexture(textures);
@@ -1125,6 +1127,47 @@ void ReadReloads(const std::filesystem::path& dir, std::array<SurvivalGunModel, 
     }
 }
 
+void ShowOnShell(TextureManager& textures, const SurvivalGunModel::SkinMaterial& sm, const MaterialGpu& surface, uint32_t glow) {
+    constexpr uint32_t kTones = 3u << gpu::kMatMultiShift;
+    MaterialGpu m = *textures.Material(sm.glow_index);
+    m.albedo = glow ? glow : TextureManager::kBlack;
+    m.normal = surface.normal;
+    m.specular = surface.specular;
+    m.aux0 = surface.aux0;
+    m.aux1 = (surface.flags & gpu::kMatConstantColor) != 0u ? TextureManager::kBlack : surface.albedo;
+    m.indices = surface.indices;
+    m.flags = (m.flags & ~kTones) | (surface.flags & kTones);
+    textures.UpdateMaterial(sm.glow_index, m);
+}
+
+void MakeGlowShells(TextureManager& textures, SurvivalGunModel& gun) {
+    for (auto& sm : gun.skin_materials) {
+        MaterialGpu m;
+        m.kind = gpu::kKindConstant;
+        m.albedo = TextureManager::kBlack;
+        m.flags = gpu::kMatGlowClip | gpu::kMatGlowCourse;
+        sm.glow_index = textures.AddMaterial(m);
+        ShowOnShell(textures, sm, sm.original, 0);
+    }
+    const std::array<const GpuMesh*, 4> parts = {gun.body, gun.moving, gun.hammer, gun.magazine};
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (!parts[i] || gun.skin_materials.empty()) continue;
+        auto shell = std::make_shared<GpuMesh>(*parts[i]);
+        shell->name += "#glow";
+        for (SubMesh& sub : shell->submeshes) {
+            for (const auto& sm : gun.skin_materials) {
+                if (sub.material != sm.index) continue;
+                sub.material = sm.glow_index;
+                break;
+            }
+            sub.kind = static_cast<uint8_t>(gpu::kKindConstant);
+            sub.pass = RenderPass::Unlit;
+            sub.shadow = false;
+        }
+        gun.glow_shells[i] = std::move(shell);
+    }
+}
+
 void LoadGunFiles(ModelCache& models, SurvivalModels& out_models, bool include_guns, bool include_gameplay, int slot_filter = 0) {
     auto& guns = out_models.guns;
     const std::filesystem::path dir = ExecutableDir() / "survival";
@@ -1163,7 +1206,7 @@ void LoadGunFiles(ModelCache& models, SurvivalModels& out_models, bool include_g
         }
         return it->second ? &(*it->second) : nullptr;
     };
-    auto part = [&](const json::Value& g, const char* key, std::vector<SurvivalGunModel::SkinMaterial>* collect = nullptr) -> const GpuMesh* {
+    auto part = [&](const json::Value& g, const char* key, std::vector<SurvivalGunModel::SkinMaterial>* collect = nullptr, int slot = 0) -> const GpuMesh* {
         const json::Value* parts = g.Find("parts");
         const std::string file = g.String("file");
         const std::string node = parts ? parts->String(key) : std::string();
@@ -1176,77 +1219,56 @@ void LoadGunFiles(ModelCache& models, SurvivalModels& out_models, bool include_g
             LogWarn("survival: survival/{} node {} not read ({})", file, node, why);
             return nullptr;
         }
-        std::vector<uint32_t> src_mats;
-        std::vector<std::string> src_names;
-        std::vector<std::shared_ptr<SkinBakeSource>> sub_sources;
-        if (collect) {
-            src_mats.reserve(model.mesh.submeshes.size());
-            for (const SubMesh& sub : model.mesh.submeshes) {
-                src_mats.push_back(sub.material);
-                src_names.push_back(sub.material < model.materials.size() ? model.materials[sub.material].name : std::string());
-                auto source = std::make_shared<SkinBakeSource>();
-                const auto& vertices = model.mesh.vertices;
-                const auto& indices = model.mesh.indices;
-                for (uint32_t k = 0; k + 2 < sub.index_count && static_cast<size_t>(sub.first_index) + k + 2 < indices.size(); k += 3) {
-                    Vertex corner[3];
-                    bool ok = true;
-                    for (uint32_t c = 0; c < 3; ++c) {
-                        const int64_t vi = static_cast<int64_t>(indices[sub.first_index + k + c]) + sub.vertex_offset;
-                        if (vi < 0 || static_cast<size_t>(vi) >= vertices.size()) {
-                            ok = false;
-                            break;
-                        }
-                        corner[c] = vertices[static_cast<size_t>(vi)];
-                    }
-                    if (!ok) continue;
-                    for (const Vertex& v : corner) {
-                        source->position.push_back(v.position);
-                        source->normal.push_back(v.normal);
-                        source->uv.push_back(v.uv0);
-                    }
-                }
-                if (sub.material < model.materials.size()) source->base_path = model.materials[sub.material].base_color;
-                sub_sources.push_back(std::move(source));
+        const std::string_view part_name = key;
+        const uint8_t part_index = part_name == "moving" ? 1 : part_name == "hammer" ? 2 : part_name == "magazine" ? 3 : 0;
+        std::vector<std::shared_ptr<FinishSurface>> surfaces;
+        for (size_t i = 0; collect && i < model.mesh.submeshes.size(); ++i) {
+            const SubMesh& sub = model.mesh.submeshes[i];
+            if (sub.material >= model.materials.size()) {
+                surfaces.push_back(nullptr);
+                continue;
             }
+            const FmdlMaterial& material = model.materials[sub.material];
+            const auto same = [&](const std::shared_ptr<FinishSurface>& s) { return s && s->base_path == material.base_color; };
+            std::shared_ptr<FinishSurface> surface;
+            if (auto it = std::find_if(surfaces.begin(), surfaces.end(), same); it != surfaces.end()) surface = *it;
+            for (const auto& known : *collect) {
+                if (same(known.surface)) surface = known.surface;
+            }
+            if (!surface) {
+                surface = std::make_shared<FinishSurface>();
+                surface->key = std::format("{}_{}_{}", slot, node, sub.material);
+                surface->gun = slot;
+                surface->base_path = material.base_color;
+                surface->srm_path = material.specular_map;
+                surface->normal_path = material.normal_map;
+            }
+            const auto named = [&](const char* word) { return material.name.find(word) != std::string::npos; };
+            const uint8_t channel = named("wood") || named("grip") ? 1 : named("hammer") || named("plain") ? 2 : 0;
+            const auto& vertices = model.mesh.vertices;
+            const auto& indices = model.mesh.indices;
+            for (uint32_t k = 0; k + 2 < sub.index_count && static_cast<size_t>(sub.first_index) + k + 2 < indices.size(); k += 3) {
+                std::array<size_t, 3> corner{};
+                for (uint32_t n = 0; n < 3; ++n) corner[n] = static_cast<size_t>(static_cast<int64_t>(indices[sub.first_index + k + n]) + sub.vertex_offset);
+                if (std::any_of(corner.begin(), corner.end(), [&](size_t v) { return v >= vertices.size(); })) continue;
+                for (const size_t v : corner) {
+                    surface->position.push_back(vertices[v].position);
+                    surface->normal.push_back(vertices[v].normal);
+                    surface->uv.push_back(vertices[v].uv0);
+                }
+                surface->part.push_back(part_index);
+                surface->channel.push_back(channel);
+            }
+            surfaces.push_back(std::move(surface));
         }
         const ModelEntry* entry = models.Get(asset + "#" + node, &model);
         if (entry && entry->mesh && collect) {
-            TextureManager& tm = models.Textures();
-            const size_t n = std::min(src_mats.size(), entry->mesh->submeshes.size());
-            for (size_t i = 0; i < n; ++i) {
-                const uint32_t gpu_mat = entry->mesh->submeshes[i].material;
-                if (gpu_mat == 0) continue;
-                bool dup = false;
-                for (auto& existing : *collect) {
-                    if (existing.index == gpu_mat) {
-                        if (existing.source && i < sub_sources.size()) {
-                            const SkinBakeSource& more = *sub_sources[i];
-                            existing.source->position.insert(existing.source->position.end(), more.position.begin(), more.position.end());
-                            existing.source->normal.insert(existing.source->normal.end(), more.normal.begin(), more.normal.end());
-                            existing.source->uv.insert(existing.source->uv.end(), more.uv.begin(), more.uv.end());
-                        }
-                        dup = true;
-                        break;
-                    }
-                }
-                if (dup) continue;
-                const MaterialGpu* orig = tm.Material(gpu_mat);
-                if (!orig) continue;
-                const std::string mname = i < src_names.size() ? src_names[i] : std::string();
-                uint8_t channel = 0;
-                if (mname.find("wood") != std::string::npos || mname.find("grip") != std::string::npos) {
-                    channel = 1;
-                } else if (mname.find("hammer") != std::string::npos || mname.find("plain") != std::string::npos) {
-                    channel = 2;
-                }
-                std::shared_ptr<SkinBakeSource> source = i < sub_sources.size() ? sub_sources[i] : nullptr;
-                if (source) {
-                    source->channel = channel;
-                    source->key = std::format("{}_{}", node, gpu_mat);
-                }
-                LogInfo("survival: skin surface {} ({}) channel {}: {} triangles, image {}", source ? source->key : std::string("-"), mname, channel,
-                        source ? source->uv.size() / 3 : 0, source && !source->base_path.empty() ? source->base_path : std::string("none"));
-                collect->push_back({gpu_mat, channel, *orig, std::move(source)});
+            for (size_t i = 0; i < std::min(surfaces.size(), entry->mesh->submeshes.size()); ++i) {
+                const uint32_t index = entry->mesh->submeshes[i].material;
+                const MaterialGpu* original = index != 0 ? models.Textures().Material(index) : nullptr;
+                const auto known = [&](const SurvivalGunModel::SkinMaterial& m) { return m.index == index; };
+                if (!original || std::any_of(collect->begin(), collect->end(), known)) continue;
+                collect->push_back({index, *original, surfaces[i], 0});
             }
         }
         return entry ? entry->mesh.get() : nullptr;
@@ -1300,14 +1322,15 @@ void LoadGunFiles(ModelCache& models, SurvivalModels& out_models, bool include_g
             out_models.armory_slots_loaded |= (1u << static_cast<unsigned>(w));
             const json::Value* g = doc.Find(kNames[w]);
             std::vector<SurvivalGunModel::SkinMaterial> skin_mats;
-            const GpuMesh* body = g ? part(*g, "body", &skin_mats) : nullptr;
+            const GpuMesh* body = g ? part(*g, "body", &skin_mats, static_cast<int>(w)) : nullptr;
             if (!body) continue;
             SurvivalGunModel& out = guns[w];
             out.body = body;
-            out.moving = part(*g, "moving", &skin_mats);
-            out.hammer = part(*g, "hammer", &skin_mats);
-            out.magazine = part(*g, "magazine", &skin_mats);
+            out.moving = part(*g, "moving", &skin_mats, static_cast<int>(w));
+            out.hammer = part(*g, "hammer", &skin_mats, static_cast<int>(w));
+            out.magazine = part(*g, "magazine", &skin_mats, static_cast<int>(w));
             out.skin_materials = std::move(skin_mats);
+            MakeGlowShells(models.Textures(), out);
             read_carry(kNames[w], out);
             out.muzzle = vec3(*g, "muzzle", out.muzzle);
             out.ejection = vec3(*g, "ejection", out.ejection);
@@ -1396,87 +1419,66 @@ glm::vec3 SurvivalGunModel::PressAt(size_t side, const glm::vec3& place) const {
     return glm::vec3(0.0f);
 }
 
-void ApplyWeaponSkin(TextureManager& textures, const SurvivalGunModel& gun, int skin_id) {
-    if (gun.skin_materials.empty()) return;
-    if (skin_id <= 0) {
+bool ApplyWeaponSkin(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, bool wait) {
+    if (!wait) {
         for (const auto& sm : gun.skin_materials) {
-            textures.UpdateMaterial(sm.index, sm.original);
-            NoteSkinShown(textures, sm.index, nullptr, 0);
+            if (sm.surface) KeepPreparing(*sm.surface, skin_id);
         }
-        return;
     }
-    SkinTextureSet tile{};
-    bool tile_made = false;
+    if (skin_id > 0) {
+        for (const auto& sm : gun.skin_materials) PrepareFinish(sm.surface, skin_id);
+        std::vector<FinishTextures> made(gun.skin_materials.size());
+        for (size_t i = 0; i < made.size(); ++i) {
+            const auto& sm = gun.skin_materials[i];
+            if (sm.surface && !FinishReady(textures, sm.surface, skin_id, wait, made[i])) return false;
+        }
+        for (size_t i = 0; i < made.size(); ++i) {
+            const auto& sm = gun.skin_materials[i];
+            const FinishTextures& f = made[i];
+            MaterialGpu m = sm.original;
+            if (f.albedo) {
+                m.flags &= ~(gpu::kMatConstantColor | (3u << gpu::kMatMultiShift));
+                m.flags |= gpu::kMatNormalMap | (f.tones ? 3u << gpu::kMatMultiShift : 0u);
+                m.albedo_factor = glm::vec4(1.0f);
+                m.albedo = f.albedo;
+                m.specular = f.srm;
+                m.normal = f.normal;
+                m.aux0 = f.tones;
+                m.indices = f.records;
+            }
+            textures.UpdateMaterial(sm.index, m);
+            ShowOnShell(textures, sm, m, f.glow);
+            NoteFinishShown(textures, sm.index, f.albedo ? sm.surface.get() : nullptr, skin_id);
+        }
+        return true;
+    }
     for (const auto& sm : gun.skin_materials) {
-        MaterialGpu m = sm.original;
-        m.flags &= ~(gpu::kMatConstantColor | gpu::kMatIncidence);
-        m.albedo_factor = glm::vec4(1.0f);
-        const BakedSkinMaterial baked = sm.source ? BakeSkinMaterial(textures, *sm.source, skin_id, false) : BakedSkinMaterial{};
-        if (baked.albedo) {
-            m.albedo = baked.albedo;
-            if (baked.srm) m.specular = baked.srm;
-        } else {
-            if (!tile_made) {
-                tile = EnsureSkinTextures(textures, skin_id);
-                tile_made = true;
-            }
-            if (sm.channel == 1) {
-                if (tile.grip_albedo) m.albedo = tile.grip_albedo;
-                if (tile.grip_srm) m.specular = tile.grip_srm;
-            } else if (sm.channel == 2) {
-                if (tile.accent_albedo) m.albedo = tile.accent_albedo;
-                if (tile.accent_srm) m.specular = tile.accent_srm;
-            } else {
-                if (tile.metal_albedo) m.albedo = tile.metal_albedo;
-                if (tile.metal_srm) m.specular = tile.metal_srm;
-            }
-        }
-        textures.UpdateMaterial(sm.index, m);
-        NoteSkinShown(textures, sm.index, baked.albedo ? sm.source.get() : nullptr, skin_id);
+        textures.UpdateMaterial(sm.index, sm.original);
+        ShowOnShell(textures, sm, sm.original, 0);
+        NoteFinishShown(textures, sm.index, nullptr, 0);
     }
+    return true;
 }
 
-void ApplyWeaponSkinAnimated(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, float time_sec) {
-    if (gun.skin_materials.empty()) return;
-    const SurvivalSkinDef& sk = SurvivalSkin(skin_id);
-    if (sk.rarity != SkinRarity::Mythic) {
-        ApplyWeaponSkin(textures, gun, skin_id);
-        return;
-    }
-    const float fps = sk.id == 54 ? 14.0f : (sk.id == 56 ? 12.0f : 10.0f);
-    const int f = static_cast<int>(std::floor(std::max(0.0f, time_sec) * fps)) % kMythicAnimFrames;
-    const glm::vec3 live_col = MythicLiveColor(sk.id, time_sec);
-    const float breath = 0.5f + 0.5f * std::sin(time_sec * (sk.id == 54 ? 13.0f : 3.4f));
-    MythicAnimSet anim{};
-    bool anim_made = false;
+void AddGlowShells(TextureManager& textures, const SurvivalGunModel& gun, int skin_id, float time, float emission, float surroundings, float daylight, bool studio,
+                   std::vector<DrawItem>& out) {
+    const FinishGlow glow = SkinGlow(skin_id);
     for (const auto& sm : gun.skin_materials) {
-        MaterialGpu m = sm.original;
-        m.flags &= ~gpu::kMatConstantColor;
-        m.flags |= gpu::kMatIncidence;
-        m.albedo_factor = glm::vec4(live_col, sm.channel == 1 ? (0.32f + 0.25f * breath) : (0.62f + 0.35f * breath));
-        m.params.z = 2.1f;
-        const BakedSkinMaterial baked = sm.source ? BakeSkinMaterial(textures, *sm.source, sk.id, true) : BakedSkinMaterial{};
-        if (baked.albedo) {
-            m.albedo = sm.channel == 0 && static_cast<size_t>(f) < baked.frames.size() ? baked.frames[static_cast<size_t>(f)] : baked.albedo;
-            if (baked.srm) m.specular = baked.srm;
-        } else {
-            if (!anim_made) {
-                anim = EnsureMythicAnimTextures(textures, sk.id);
-                anim_made = true;
-            }
-            if (sm.channel == 1) {
-                if (anim.grip_albedo) m.albedo = anim.grip_albedo;
-                if (anim.grip_srm) m.specular = anim.grip_srm;
-            } else if (sm.channel == 2) {
-                if (anim.accent_albedo[static_cast<size_t>(f)]) m.albedo = anim.accent_albedo[static_cast<size_t>(f)];
-                if (anim.accent_srm) m.specular = anim.accent_srm;
-            } else {
-                if (anim.metal_albedo[static_cast<size_t>(f)]) m.albedo = anim.metal_albedo[static_cast<size_t>(f)];
-                if (anim.metal_srm) m.specular = anim.metal_srm;
-            }
+        MaterialGpu m = *textures.Material(sm.glow_index);
+        m.albedo_factor = glm::vec4(glow.a, surroundings);
+        m.extra = glm::vec4(glow.b, studio ? 1.0f : 0.0f);
+        m.params = glm::vec4(std::fmod(time, 1000.0f), emission * glow.strength, static_cast<float>(glow.mode), daylight);
+        textures.UpdateMaterial(sm.glow_index, m);
+    }
+    const std::array<const GpuMesh*, 4> parts = {gun.body, gun.moving, gun.hammer, gun.magazine};
+    for (size_t i = 0, end = out.size(); i < end; ++i) {
+        for (size_t k = 0; k < parts.size(); ++k) {
+            if (!parts[k] || out[i].mesh != parts[k] || !gun.glow_shells[k]) continue;
+            DrawItem item = out[i];
+            item.mesh = gun.glow_shells[k].get();
+            out.push_back(item);
+            break;
         }
-        textures.UpdateMaterial(sm.index, m);
-        NoteSkinShown(textures, sm.index, baked.albedo ? sm.source.get() : nullptr, sk.id);
     }
 }
 
@@ -1505,124 +1507,62 @@ void ApplyTorchSkin(TextureManager& textures, const SurvivalModels& models, int 
     }
 }
 
-void EmitMythicWeaponVfx(TextureManager& textures, const SurvivalModels& models, const SurvivalGunModel& gun,
-                         const glm::mat4& gun_world, int skin_id, float time_sec, uint8_t hidden_views,
-                         bool view_attached, bool turns_with_view, float emission_scale, std::vector<DrawItem>& out) {
-    const SurvivalSkinDef& sk = SurvivalSkin(skin_id);
-    if (sk.rarity != SkinRarity::Mythic || !gun.body || !models.mythic_mote || models.mythic_vfx_material == 0) return;
-
-    const glm::vec3 live_col = MythicLiveColor(sk.id, time_sec);
-    const float pulse = 0.78f + 0.22f * std::sin(time_sec * (sk.id == 54 ? 19.0f : 4.2f));
-    if (const MaterialGpu* cur = textures.Material(models.mythic_vfx_material)) {
-        MaterialGpu m = *cur;
-        m.albedo_factor = glm::vec4(live_col, 0.92f);
-        m.params.y = emission_scale * pulse;
-        m.params.w = 2.2f;
-        textures.UpdateMaterial(models.mythic_vfx_material, m);
-    }
-
-    const glm::vec3 bmin = gun.body->bounds_min;
-    const glm::vec3 bmax = gun.body->bounds_max;
-    const glm::vec3 mid = 0.5f * (bmin + bmax);
-    const glm::vec3 ext = glm::max(0.5f * (bmax - bmin), glm::vec3(0.025f, 0.03f, 0.08f));
-    const bool is_static = sk.id == 54;
-    const bool is_rising = (sk.id == 55 || sk.id == 58 || sk.id == 60);
-    const GpuMesh* mesh = is_static && models.mythic_bar ? models.mythic_bar.get() : models.mythic_mote.get();
-
-    constexpr int kCount = 16;
-    for (int i = 0; i < kCount; ++i) {
-        const float fi = static_cast<float>(i);
-        const float h1 = std::fmod(std::sin(fi * 12.9898f + static_cast<float>(sk.id) * 7.13f) * 43758.5453f, 1.0f);
-        const float s1 = h1 < 0.0f ? h1 + 1.0f : h1;
-        const float h2 = std::fmod(std::sin(fi * 78.233f + 1.91f) * 24634.6345f, 1.0f);
-        const float s2 = h2 < 0.0f ? h2 + 1.0f : h2;
-
-        glm::vec3 local_pos = mid;
-        glm::vec3 scale(1.0f);
-        float alpha = 1.0f;
-        glm::mat4 rot(1.0f);
-
-        if (is_static) {
-            const float step_t = std::floor(time_sec * (7.0f + 5.0f * s1) + fi * 1.37f);
-            const float rx = std::sin(step_t * 3.17f + fi * 2.1f);
-            const float ry = std::cos(step_t * 4.71f + fi * 1.7f);
-            const float rz = std::sin(step_t * 2.39f + fi * 3.3f);
-            local_pos = mid + glm::vec3(rx * (ext.x + 0.032f), ry * (ext.y + 0.028f), rz * (ext.z * 0.92f));
-            const float blink = std::sin(time_sec * (16.0f + 9.0f * s2) + fi * 2.3f);
-            if (blink < -0.15f) continue;
-            alpha = std::clamp(0.45f + 0.55f * blink, 0.0f, 1.0f);
-            scale = glm::vec3(0.6f + 1.1f * s2, 0.5f + 0.6f * s1, 0.8f + 1.8f * s1);
-        } else if (is_rising) {
-            const float life = std::fmod(time_sec * (0.55f + 0.35f * s1) + s2, 1.0f);
-            const float fade = std::sin(life * kPi);
-            const float z_off = (s1 * 2.0f - 1.0f) * ext.z * 0.88f;
-            const float x_off = (s2 * 2.0f - 1.0f) * (ext.x + 0.014f) + 0.012f * std::sin(time_sec * 3.5f + fi);
-            const float y_off = -ext.y * 0.2f + life * (ext.y * 1.55f + 0.055f);
-            local_pos = mid + glm::vec3(x_off, y_off, z_off);
-            rot = glm::rotate(glm::mat4(1.0f), time_sec * 3.0f + fi, glm::vec3(0.3f, 1.0f, 0.2f));
-            scale = glm::vec3((0.55f + 0.75f * fade) * (0.7f + 0.6f * s1));
-            alpha = fade;
-        } else {
-            const float speed = (sk.id == 56 ? 2.6f : 1.7f) + 0.6f * s1;
-            const float ang = time_sec * speed + fi * (2.0f * kPi / static_cast<float>(kCount));
-            const float z_wave = std::sin(time_sec * 0.85f + fi * 0.9f) * ext.z * 0.85f;
-            const float rx = (ext.x + 0.022f + 0.014f * s2) * std::cos(ang);
-            const float ry = (ext.y + 0.020f + 0.014f * s1) * std::sin(ang);
-            local_pos = mid + glm::vec3(rx, ry, z_wave);
-            rot = glm::rotate(glm::mat4(1.0f), ang * 1.5f, glm::vec3(0.2f, 0.6f, 1.0f));
-            const float twinkle = 0.50f + 0.50f * std::sin(time_sec * 5.0f + fi * 1.9f);
-            scale = glm::vec3(0.65f + 0.65f * twinkle);
-            alpha = 0.55f + 0.45f * twinkle;
+uint32_t MakeWallTexture(TextureManager& textures) {
+    constexpr int kSize = 1024;
+    std::vector<uint8_t> px(static_cast<size_t>(kSize) * kSize * 4);
+    const auto cell = [](int x, int y, uint32_t seed) {
+        uint32_t h = static_cast<uint32_t>(x) * 0x9E3779B1u ^ static_cast<uint32_t>(y) * 0x85EBCA77u ^ seed * 0x27D4EB2Fu;
+        h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+        h = (h ^ (h >> 12)) * 0x297A2D39u;
+        return static_cast<float>((h ^ (h >> 15)) >> 8) / 16777216.0f;
+    };
+    const auto noise = [&](float x, float y, uint32_t seed) {
+        const float fx = std::floor(x), fy = std::floor(y);
+        const int i = static_cast<int>(fx), j = static_cast<int>(fy);
+        const float u = (x - fx) * (x - fx) * (3.0f - 2.0f * (x - fx)), v = (y - fy) * (y - fy) * (3.0f - 2.0f * (y - fy));
+        return glm::mix(glm::mix(cell(i, j, seed), cell(i + 1, j, seed), u), glm::mix(cell(i, j + 1, seed), cell(i + 1, j + 1, seed), u), v);
+    };
+    for (int y = 0; y < kSize; ++y) {
+        for (int x = 0; x < kSize; ++x) {
+            const float u = static_cast<float>(x) / kSize * 2.0f - 1.0f, v = static_cast<float>(y) / kSize * 2.0f - 1.0f;
+            float stain = 0.0f, amp = 0.5f;
+            for (uint32_t o = 0; o < 7; ++o, amp *= 0.55f) {
+                const float f = 2.5f * static_cast<float>(1u << o);
+                stain += amp * (noise(u * f + 9.0f, v * f * 0.8f + 4.0f, o) - 0.5f);
+            }
+            const float run = noise(u * 26.0f, v * 1.3f, 20) * noise(u * 7.0f, v * 0.9f, 21);
+            const float pool = std::exp(-2.6f * (u * u * 0.9f + (v + 0.10f) * (v + 0.10f) * 1.5f));
+            const float lit = pool * std::max(0.0f, 0.80f + 0.75f * stain - 0.42f * run) + 0.012f * (cell(x, y, 30) - 0.5f);
+            const glm::vec3 c = glm::vec3(0.92f, 0.96f, 1.0f) * lit;
+            uint8_t* to = &px[(static_cast<size_t>(y) * kSize + static_cast<size_t>(x)) * 4];
+            for (int k = 0; k < 3; ++k) to[k] = static_cast<uint8_t>(std::clamp(c[k], 0.0f, 1.0f) * 255.0f + 0.5f);
+            to[3] = 255;
         }
-
-        DrawItem item;
-        item.mesh = mesh;
-        item.transform = gun_world * glm::translate(glm::mat4(1.0f), local_pos) * rot * glm::scale(glm::mat4(1.0f), scale);
-        item.tint = glm::vec4(1.0f, 1.0f, 1.0f, alpha);
-        item.hidden_views = hidden_views;
-        item.handy_shadowless = true;
-        item.view_attached = view_attached;
-        item.turns_with_view = turns_with_view;
-        item.source = 0x4D59544800000000ull + static_cast<uint64_t>(i);
-        out.push_back(item);
     }
+    const TextureMip mip{kSize, kSize, px};
+    return textures.Create("survival_armory_wall", gpu::Format::R8G8B8A8Srgb, std::span<const TextureMip>(&mip, 1));
 }
 
 bool SurvivalModels::BuildArmorySlot(ModelCache& models, int slot) {
-    if (!lens_glow || !mythic_mote) {
-        TextureManager& textures = models.Textures();
-        if (!lens_glow) {
-            MaterialGpu lm;
-            lm.kind = gpu::kKindConstant;
-            lm.albedo = TextureManager::kWhite;
-            lm.albedo_factor = glm::vec4(1.0f, 0.96f, 0.88f, 1.0f);
-            lm.params = glm::vec4(0.0f, 60.0f, 0.0f, 0.0f);
-            lens_original = lm;
-            lens_material = textures.AddMaterial(lm);
-            Kit k;
-            k.Disc(k.Part(lens_material, true), glm::mat4(1.0f), 0.0158f, 24);
-            lens_glow = k.Upload(models, "survival_lens_glow");
-        }
-        if (!mythic_mote) {
-            MaterialGpu vm;
-            vm.kind = gpu::kKindConstant;
-            vm.albedo = TextureManager::kWhite;
-            vm.albedo_factor = glm::vec4(1.0f, 0.25f, 0.20f, 0.92f);
-            vm.params = glm::vec4(0.0f, 8.0f, 0.0f, 2.2f);
-            mythic_vfx_material = textures.AddMaterial(vm);
-            {
-                Kit k;
-                const size_t p = k.Part(mythic_vfx_material, true);
-                k.Box(p, glm::rotate(glm::mat4(1.0f), 0.78f, glm::vec3(1, 1, 0)), {0.0022f, 0.0022f, 0.0045f});
-                mythic_mote = k.Upload(models, "survival_mythic_mote");
-            }
-            {
-                Kit k;
-                const size_t p = k.Part(mythic_vfx_material, true);
-                k.Box(p, glm::mat4(1.0f), {0.0014f, 0.0011f, 0.012f});
-                mythic_bar = k.Upload(models, "survival_mythic_bar");
-            }
-        }
+    if (!armory_wall) {
+        MaterialGpu m;
+        m.kind = gpu::kKindConstant;
+        m.albedo = MakeWallTexture(models.Textures());
+        m.albedo_factor = glm::vec4(1.0f);
+        m.params = glm::vec4(0.0f, 0.34f, 0.0f, 0.0f);
+        Kit k;
+        k.Quad(k.Part(models.Textures().AddMaterial(m), true), {-1.0f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
+        armory_wall = k.Upload(models, "survival_armory_wall");
+    }
+    if (!lens_glow) {
+        lens_original.kind = gpu::kKindConstant;
+        lens_original.albedo = TextureManager::kWhite;
+        lens_original.albedo_factor = glm::vec4(1.0f, 0.96f, 0.88f, 1.0f);
+        lens_original.params = glm::vec4(0.0f, 60.0f, 0.0f, 0.0f);
+        lens_material = models.Textures().AddMaterial(lens_original);
+        Kit k;
+        k.Disc(k.Part(lens_material, true), glm::mat4(1.0f), 0.0158f, 24);
+        lens_glow = k.Upload(models, "survival_lens_glow");
     }
     const int s = std::clamp(slot, 1, 6);
     if ((armory_slots_loaded & (1u << static_cast<unsigned>(s))) != 0) return true;
@@ -1910,34 +1850,24 @@ bool SurvivalModels::Build(ModelCache& models) {
     }
     {
         Kit k;
-        const size_t body = k.Part(mt.polymer), brass = k.Part(mt.brass), copper = k.Part(mt.copper);
+        const size_t body = k.Part(mt.polymer);
         k.Cylinder(body, Along(0.0f, 0.0f, -0.032f), 0.019f, 0.012f, 20);
         k.Cylinder(body, Along(0.0f, 0.0f, -0.062f), 0.007f, 0.03f, 12);
-        for (int i = 0; i < 6; ++i) {
-            const float a = 2.0f * kPi * static_cast<float>(i) / 6.0f;
-            const float x = std::cos(a) * 0.0122f, y = std::sin(a) * 0.0122f;
-            k.Cylinder(brass, Along(x, y, -0.020f), 0.0042f, 0.028f, 10);
-            k.Cylinder(copper, Along(x, y, 0.008f), 0.0036f, 0.007f, 10);
-        }
         loader = k.Upload(models, "survival_speed_loader");
     }
     {
         Kit k;
-        const size_t body = k.Part(mt.polymer);
-        k.Cylinder(body, Along(0.0f, 0.0f, -0.032f), 0.019f, 0.012f, 20);
-        k.Cylinder(body, Along(0.0f, 0.0f, -0.062f), 0.007f, 0.03f, 12);
-        loader_empty = k.Upload(models, "survival_speed_loader_empty");
+        const size_t brass = k.Part(mt.brass), copper = k.Part(mt.copper);
+        k.Cylinder(brass, Along(0.0122f, 0.0f, -0.020f), 0.0042f, 0.028f, 14);
+        k.Cylinder(copper, Along(0.0122f, 0.0f, 0.008f), 0.0036f, 0.007f, 14);
+        loader_round = k.Upload(models, "survival_loader_round");
     }
     {
         Kit k;
         const size_t brass = k.Part(mt.brass), dark = k.Part(mt.dark);
-        for (int i = 0; i < 6; ++i) {
-            const float a = 2.0f * kPi * static_cast<float>(i) / 6.0f;
-            const float x = std::cos(a) * 0.0122f, y = std::sin(a) * 0.0122f;
-            k.Cylinder(brass, Along(x, y, -0.0112f), 0.0046f, 0.02f, 10);
-            k.Disc(dark, glm::rotate(T({x, y, -0.0113f}), kPi, glm::vec3(0, 1, 0)), 0.0016f, 8);
-        }
-        rounds = k.Upload(models, "survival_cylinder_rounds");
+        k.Cylinder(brass, Along(0.0122f, 0.0f, -0.0112f), 0.0046f, 0.02f, 14);
+        k.Disc(dark, glm::rotate(T({0.0122f, 0.0f, -0.0113f}), kPi, glm::vec3(0, 1, 0)), 0.0016f, 8);
+        chamber_round = k.Upload(models, "survival_chamber_round");
     }
     auto or_built = [](const GpuMesh*& mesh, const std::unique_ptr<GpuMesh>& built) {
         if (!mesh) mesh = built.get();

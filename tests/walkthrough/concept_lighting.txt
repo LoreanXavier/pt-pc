@@ -1,0 +1,152 @@
+# Walk, never warp. Wait through the opening and the ball's last rebound.
+sstep 36
+sexpect brightness 5
+swait 166
+sshot {shots}/start.png
+swait 2
+swait 139
+sshot {shots}/hold.png
+swait 2
+sface 0.08 0.53 6.32
+goto 0 0 2.4 325
+swait 15
+sshot {shots}/balls.png
+swait 2
+goto 0.0 0 3.78 320
+sface 1.01 0.27 6.27
+swait 24
+goto -0.08 0 4.85 315
+sface 1.016 0.18 6.30
+swait 24
+sshot {shots}/bounce.png
+swait 2
+goto 0.35 0 6.42 490
+sface 1.80 1.41 6.28
+swait 153
+sface 1.93 0.37 6.2
+swait 4
+sshot {shots}/slit.png
+swait 2
+swait 154
+sshot {shots}/reveal.png
+swait 2
+swait 240
+sface 1.10 1.24 6.38
+swait 150
+sshot {shots}/swarm.png
+swait 2
+# Cross the arch, pause with the child out of sight, then look back.
+sface 0.03 1.03 16.40
+goto 0.0 0 9.15 480
+swait 89
+sshot {shots}/hall.png
+swait 2
+goto 0.0 0 14.47 420
+sface -.11 .29 16.30
+swait 25
+sshot {shots}/toys.png
+swait 2
+goto 0.0 0 16.77 540
+sface 0.22 1.45 17.44
+swait 137
+slog
+sface -4.07 0.90 16.49
+swait 17
+sshot {shots}/child.png
+swait 2
+swait 69
+sshot {shots}/flash.png
+swait 2
+swait 72
+sshot {shots}/fall.png
+swait 2
+swait 134
+sshot {shots}/shadow.png
+swait 2
+swait 59
+sshot {shots}/palm.png
+swait 2
+swait 32
+sshot {shots}/wrist.png
+swait 2
+swait 13
+slog
+# Run through the turn and look back over the shoulder once.
+goto 0 0 -5.0 760
+sface 0 1.21 0.0
+swait 14
+sshot {shots}/pursuer.png
+swait 2
+sface 0 1.54 -21
+goto 0 0 -11.91 650
+sshot {shots}/fans.png
+swait 2
+goto 0 0 -16.18 490
+sface -0.77 1.23 -20.58
+sshot {shots}/panel.png
+swait 2
+goto 0.02 0 -17.875 320
+sface 0.05 1.21 -20.76
+swait 6
+sshot {shots}/flight.png
+swait 2
+goto 0 0 -20.07 330
+sface 0.94 1.33 -20.70
+swait 89
+sshot {shots}/impact.png
+swait 2
+swait 169
+sshot {shots}/crack.png
+swait 2
+swait 42
+goto 0.125 0 -20.92 380
+sface 3.12 0.02 -20.70
+swait 38
+sshot {shots}/threshold.png
+swait 2
+sface 1.69 1.80 -20.70
+swait 23
+sshot {shots}/bulb.png
+swait 2
+swait 130
+sshot {shots}/stable.png
+swait 2
+sface 0.0 1.36 -8.0
+swait 18
+sshot {shots}/lastLook.png
+swait 2
+swait 88
+sface 1.69 1.80 -20.70
+swait 34
+sshot {shots}/return.png
+swait 2
+sface 2.60 -0.45 -20.70
+swait 46
+sshot {shots}/sill.png
+swait 2
+# Descend to the door and let the existing ending finish.
+goto 1.38 0.07 -20.7 220
+sface 2.76 -0.54 -20.7
+swait 26
+sshot {shots}/top.png
+swait 2
+goto 4.13 -1.49 -20.7 320
+sface 6.25 -1.55 -20.7
+swait 21
+sshot {shots}/dust.png
+swait 2
+goto 5.50 -2.4 -20.7 320
+sface 6.65 -1.39 -20.7
+swait 33
+sshot {shots}/landing.png
+swait 2
+goto 6.18 -2.56 -20.7 260
+sface 6.65 -1.42 -20.7
+swait 63
+sshot {shots}/last.png
+swait 2
+sstep 28
+slog
+sstep 33
+slog
+squit

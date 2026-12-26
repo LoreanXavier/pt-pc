@@ -9,6 +9,7 @@ namespace pt::gpu {
 constexpr uint32_t kMaxViews = 64;
 constexpr uint32_t kMaxLights = 256;
 constexpr uint32_t kMaxProbes = 512;
+constexpr uint32_t kMaxConceptPuffs = 16;
 constexpr uint32_t kMaxSkinMatrices = 16384;
 constexpr uint32_t kImageSlots = 64;
 constexpr uint32_t kInvalid = 0xFFFFFFFFu;
@@ -69,6 +70,8 @@ struct FrameData {
     glm::vec4 mirror{0.0f};
     glm::vec4 display{0.0f};
     glm::vec4 grade{0.0f};
+    glm::vec4 concept_vol[4]{};
+    glm::vec4 concept_puff[1 + 2 * kMaxConceptPuffs]{};
 };
 
 struct DrawPush {
@@ -188,6 +191,8 @@ enum MaterialFlag : uint32_t {
     kMatBlendTile = 1u << 27,
     kMatDullSpecular = 1u << 28,
     kMatFineSpecular = 1u << 29,
+    kMatGlowCourse = 1u << 30,
+    kMatConceptProp = 1u << 31,
 };
 
 enum MaterialKind : uint32_t {

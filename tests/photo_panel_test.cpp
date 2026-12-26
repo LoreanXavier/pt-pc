@@ -133,4 +133,23 @@ int main() {
     assert(Selected(view) && Selected(view)->value == "-90");
     tap(pt::kRawLeft);
     assert(Selected(panel.View(0, "")) && Selected(panel.View(0, ""))->value == "-90");
+    panel = PhotoPanel{};
+    settings.aspect = static_cast<int>(PhotoAspectPreset::Square);
+    panel.Open(settings);
+    settings.fixed_aspect = 640.0f / 272.0f;
+    panel.Open(settings);
+    view = panel.View(0, "");
+    bool saw_lock = false;
+    for (const auto& row : view.rows) {
+        if (row.locked) {
+            assert(row.value == "2.35:1" && !row.adjustable);
+            saw_lock = true;
+        }
+        tap(pt::kRawDown);
+        assert(!Selected(panel.View(0, ""))->locked);
+    }
+    assert(saw_lock && view.crop.y > 0.122f && view.crop.y < 0.123f);
+    settings.fixed_aspect = 0.0f;
+    panel.Open(settings);
+    assert(panel.Settings().AspectRatio(16.0f / 9.0f) == 1.0f);
 }

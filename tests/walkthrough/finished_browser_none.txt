@@ -1,0 +1,8 @@
+# New Game+ 4: the loop browser's Ending entry reaches the ending without the last loop's puzzle, and finishes nothing.
+swait 300
+sexpect gameplustier 4
+sexpect night 0
+sloop 16
+sbrowsed
+swait 4400
+sexpect night 0
