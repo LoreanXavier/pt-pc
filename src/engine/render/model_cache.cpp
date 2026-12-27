@@ -565,6 +565,12 @@ ModelCache::Released ModelCache::ReleaseUnused() {
     return released;
 }
 
+void ModelCache::Unpin(std::string_view prefix) {
+    for (auto& [key, entry] : entries_) {
+        if (key.starts_with(prefix)) entry.pinned = false;
+    }
+}
+
 void ModelCache::Clear() {
     for (auto& [path, entry] : entries_) {
         if (entry.mesh) {

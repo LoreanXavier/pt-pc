@@ -86,9 +86,10 @@ public:
         uint32_t height = 0;
         std::vector<std::vector<uint8_t>> levels;
     };
-    static bool DecodeModImageAsync(const std::string& path, DecodedModImage& out);
+    static bool DecodeModImageAsync(const std::string& path, DecodedModImage& out, uint32_t max_size = 0);
     bool UploadDecodedModImage(const DecodedModImage& img);
     bool HasTexture(const std::string& path) const;
+    void SetModImageLimit(uint32_t max_size) { mod_image_limit_ = max_size; }
     uint32_t LoadImageFile(const std::filesystem::path& path, const std::string& key);
     void DecodeAhead(const QarArchive& qar, const std::vector<std::string>& paths);
     uint32_t PumpDecoded(const QarArchive& qar, uint32_t count);
@@ -139,6 +140,7 @@ private:
     gpu::BufferResource material_buffer_;
     bool materials_dirty_ = false;
     bool memory_short_ = false;
+    uint32_t mod_image_limit_ = 0;
     std::unordered_map<std::string, std::shared_future<std::shared_ptr<FtexTexture>>> decoding_;
     std::deque<std::string> decode_order_;
     std::vector<std::shared_ptr<ParallelTask>> decode_workers_;

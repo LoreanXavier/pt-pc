@@ -709,6 +709,16 @@ uint32_t TextureManager::PumpDecoded(const QarArchive& qar, uint32_t count) {
     return uploaded;
 }
 
+static void LimitLevels(std::vector<std::vector<uint8_t>>& levels, uint32_t& width, uint32_t& height, uint32_t limit) {
+    size_t drop = 0;
+    while (limit && drop + 1 < levels.size() && std::max(width, height) > limit) {
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+        ++drop;
+    }
+    levels.erase(levels.begin(), levels.begin() + static_cast<std::ptrdiff_t>(drop));
+}
+
 uint32_t TextureManager::LoadModImage(const QarArchive& qar, const std::string& key, const std::string& stem, const std::vector<uint8_t>& png,
                                       bool raw) {
     FtexTexture original;
@@ -727,6 +737,7 @@ uint32_t TextureManager::LoadModImage(const QarArchive& qar, const std::string& 
         LogWarn("mods: {}.png ignored: {}", stem, error);
         return kWhite;
     }
+    LimitLevels(levels, width, height, mod_image_limit_);
     std::vector<TextureMip> mips;
     for (uint32_t level = 0; level < levels.size(); ++level) {
         mips.push_back({std::max(1u, width >> level), std::max(1u, height >> level), levels[level]});
@@ -793,7 +804,7 @@ void TextureManager::PreloadModImages(const QarArchive& qar, std::span<const std
     }
 }
 
-bool TextureManager::DecodeModImageAsync(const std::string& path, DecodedModImage& out) {
+bool TextureManager::DecodeModImageAsync(const std::string& path, DecodedModImage& out, uint32_t max_size) {
     const std::string stem = FtexStem(path);
     if (stem.empty()) return false;
     auto png = mods::ReadOverride(stem + ".png");
@@ -807,12 +818,14 @@ bool TextureManager::DecodeModImageAsync(const std::string& path, DecodedModImag
     if (!ModImageLevels(*png, out.srgb, out.levels, out.width, out.height, error, alpha_cov)) {
         return false;
     }
+    LimitLevels(out.levels, out.width, out.height, max_size);
     return true;
 }
 
 bool TextureManager::UploadDecodedModImage(const DecodedModImage& img) {
     if (img.key.empty() || img.levels.empty()) return false;
     if (by_name_.contains(img.key)) return true;
+    const ModelScope scope(*this);
     std::vector<TextureMip> mips;
     mips.reserve(img.levels.size());
     for (uint32_t level = 0; level < img.levels.size(); ++level) {

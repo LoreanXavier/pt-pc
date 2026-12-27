@@ -1,0 +1,32 @@
+# The concept loop picked in the loop browser, left for the first hallway, three times over.
+swait 300
+sloop 18
+swait 30
+sstep 36
+swait 60
+slog
+sloop 1
+swait 30
+sstep 15
+swait 60
+slog
+sloop 18
+swait 30
+sstep 36
+swait 60
+slog
+sloop 1
+swait 30
+sstep 15
+swait 60
+slog
+sloop 18
+swait 30
+sstep 36
+swait 60
+slog
+sloop 1
+swait 30
+sstep 15
+swait 60
+slog

@@ -2181,6 +2181,10 @@ function ConceptLoop.OnEnter()
     ConceptLoop.child_head_rot = { -90.0, 90.0, 0.0 }
     ConceptLoop.child_head_scale = { 1.0, 1.0, 1.0 }
     ConceptLoop.time = 0.0
+    ConceptLoop.door2_near = 0.0
+    ConceptLoop.door2_call = nil
+    ConceptLoop.door2_calls = 0
+    ConceptLoop.shot1g_wait = 0.0
     ConceptLoop.phase = "intro"
     ConceptLoop.phase_t = 0.0
     ConceptLoop.ball_impacts_seen = 0
@@ -5445,8 +5449,19 @@ function ConceptLoop.Update(dt)
             local at_leaf = pz + (bz - pz) * (edge_x - px) / math.max(0.01, bx - px)
             clear = at_jamb >= 6.025 and at_leaf <= edge_z + 0.005
         end
-        local looking_down_into_gap = clear and pitch_deg <= -8.0
-            and StageScene.IsPointInView(bx, by + 0.14, bz, 3.45, 0.958)
+        local near = (ConceptLoop.door2_near or 0.0) + (close_to_d2 and dt or 0.0)
+        ConceptLoop.door2_near = near
+        local patient = smoothstep((near - 4.0) / 4.0)
+        local looking_down_into_gap = (clear or near >= 16.0) and pitch_deg <= lerp(-8.0, 25.0, patient)
+            and (StageScene.IsPointInView(bx, by + 0.14, bz, 3.45, 0.958)
+                 or (near >= 8.0 and StageScene.IsPointInView(1.12, 1.00, 6.42, 3.45, 0.80)))
+        local call = ConceptLoop.door2_call or 14.0
+        if ConceptLoop.phase_t >= call and ConceptLoop.door2_watch <= 0.0 then
+            ConceptLoop.door2_call = ConceptLoop.phase_t + 11.0
+            ConceptLoop.door2_calls = (ConceptLoop.door2_calls or 0) + 1
+            StageScene.PlayAudio("floor_tap_" .. (1 + ConceptLoop.door2_calls % 3), {bx, by, bz}, 0.90, false, "world")
+            Fox.Log("P1B_EVENT:ball_calls")
+        end
         if close_to_d2 and looking_down_into_gap then
             ConceptLoop.door2_watch = ConceptLoop.door2_watch + dt
         else
@@ -5580,7 +5595,9 @@ function ConceptLoop.Update(dt)
             local ox, oz = SHOT1G_ORIGIN[1], SHOT1G_ORIGIN[3]
             local ray = clamp((px + 0.94) / math.max(0.01, px - ox), 0, 1)
             local clear = lerp(pz, oz, ray) >= 15.59
-            local looking = clear and StageScene.IsPointInView(ox, 0.94, oz, 6.8, 0.965)
+            local waited = (ConceptLoop.shot1g_wait or 0.0) + (clear and dt or 0.0)
+            ConceptLoop.shot1g_wait = waited
+            local looking = clear and StageScene.IsPointInView(ox, 0.94, oz, 6.8, lerp(0.965, 0.80, smoothstep((waited - 6.0) / 6.0)))
             if looking and not ConceptLoop.room_mix.intake then
                 ConceptLoop.room_mix.intake = true
                 StageScene.PlayAudio("intake_rise", nil, 0.59, false, "")

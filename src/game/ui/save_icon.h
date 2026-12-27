@@ -18,6 +18,7 @@ public:
 
     bool Init(UiAssets& assets);
     void Start(bool loading);
+    void Hold() { time_ = 0.0f; }
     void Update(float dt);
     void Draw(ui::UiBatch& batch, const UiCanvas& canvas);
     bool Visible() const { return state_ != State::Hidden; }

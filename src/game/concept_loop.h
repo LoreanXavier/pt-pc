@@ -105,6 +105,8 @@ public:
     void BeginAsyncPreload();
     bool StepAsyncPreload(double budget_ms = 8.0);
     void CancelAsyncPreload();
+    bool Loading() const { return preload_ != nullptr; }
+    void FlushDeferredMeshes();
 
     bool Start(bool from_ng3_door);
     void Stop();
@@ -289,7 +291,6 @@ private:
     void SyncPropAnimMesh(PropInstance& p);
     void SyncSwarmPoses();
     void DestroyOwnedMeshes(bool defer_gpu = false);
-    void FlushDeferredMeshes();
     bool LoadCollisionGlb(const std::string& rel_path, bool clip_open_set = false);
     bool LoadOpenSet(const std::string& glb_rel_path, const std::string& lights_rel_path, uint64_t& next_lid);
     bool LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid);
@@ -358,6 +359,13 @@ private:
 
     struct PreloadState;
     std::unique_ptr<PreloadState> preload_;
+    struct ParsedSet;
+    std::unordered_map<std::string, std::shared_ptr<ParsedSet>> parsed_sets_;
+    std::unordered_map<std::string, std::shared_ptr<FmdlModel>> parsed_models_;
+    uint32_t texture_limit_ = 0;
+    std::shared_ptr<const ParsedSet> OpenSetGlb(const std::string& rel_path, int kind, std::string& converted_key);
+    uint32_t TextureLimit() const;
+    const ModelEntry* GetSetModel(FmdlModel& model);
     void BeginEndSetAsyncPreload();
     bool IsPreloadWorkerRunning() const;
     bool open_set_loaded_ = false;

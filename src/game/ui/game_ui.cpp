@@ -532,6 +532,10 @@ void GameUi::Update(Game& game, const InputState& input, float dt) {
             save_icon_.Start(save_icon_loading_);
         }
     }
+    if (game.ConceptLoading()) {
+        if (!save_icon_.Visible()) save_icon_.Start(true);
+        save_icon_.Hold();
+    }
     save_icon_.Update(dt);
     const bool paused = game.Paused();
     lisa_vignette_ = game.LisaDateActive() ? 0.0f : game.LisaHintVignette();

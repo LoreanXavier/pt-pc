@@ -15,6 +15,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -858,21 +859,25 @@ const GpuMesh* ConceptLoop::LoadLocalGlb(const std::string& rel_path, const Mate
                                          const std::string& cache_scope, bool clip_open_set,
                                          std::vector<std::string>* out_sub_mat_names) {
     const json::Value* mat_root = materials_cfg ? materials_cfg->root : nullptr;
-    const std::filesystem::path full = ResolveAssetPath(rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        LogWarn("concept: missing model {}", pt::os::PathToUtf8(full));
-        return nullptr;
-    }
     const std::string clip_tag = clip_open_set ? "_seg234" : "";
     const std::string asset_key = cache_scope.empty()
         ? ("/Assets/concept/" + rel_path + clip_tag)
         : ("/Assets/concept/" + cache_scope + "::" + rel_path + clip_tag);
     FmdlModel parsed;
-    std::string error;
-    if (!LoadGltfModel(*bytes, asset_key, nullptr, parsed, &error)) {
-        LogWarn("concept: failed to parse {}: {}", rel_path, error);
-        return nullptr;
+    if (auto it = parsed_models_.find("/Assets/concept/" + rel_path); it != parsed_models_.end() && asset_key == it->first) {
+        parsed = *it->second;
+    } else {
+        const std::filesystem::path full = ResolveAssetPath(rel_path);
+        const auto bytes = ReadModelFile(full);
+        if (!bytes) {
+            LogWarn("concept: missing model {}", pt::os::PathToUtf8(full));
+            return nullptr;
+        }
+        std::string error;
+        if (!LoadGltfModel(*bytes, asset_key, nullptr, parsed, &error)) {
+            LogWarn("concept: failed to parse {}: {}", rel_path, error);
+            return nullptr;
+        }
     }
     if (clip_open_set) {
         ClipFmdlExcludeOpenSet(parsed);
@@ -1658,6 +1663,7 @@ void ConceptLoop::Stop() {
     StopAllAudio();
     chase_running_ = false;
     CancelAsyncPreload();
+    models_.Textures().SetModImageLimit(0);
     active_ = false;
     finished_ = false;
     vol_smoke_density_ = 0.0f;
@@ -1665,6 +1671,7 @@ void ConceptLoop::Stop() {
     camera_override_.reset();
     overlay_ = TitleOverlay{};
     DestroyOwnedMeshes(true);
+    models_.Unpin("/Assets/concept/");
     struct StopCpuGarbage {
         std::vector<PropInstance> statics;
         std::vector<PropInstance> props;
@@ -2723,6 +2730,22 @@ void FinalizeBounds(FmdlModel& out) {
         out.mesh.bounds_min = glm::min(out.mesh.bounds_min, v.position);
         out.mesh.bounds_max = glm::max(out.mesh.bounds_max, v.position);
     }
+}
+
+void KeepUsedMaterials(FmdlModel& model) {
+    std::vector<int32_t> kept(model.materials.size(), -1);
+    std::vector<FmdlMaterial> materials;
+    for (size_t i = 0; i < model.mesh.submeshes.size(); ++i) {
+        uint32_t& material = model.mesh.submeshes[i].material;
+        if (material >= kept.size()) continue;
+        if (kept[material] < 0) {
+            kept[material] = static_cast<int32_t>(materials.size());
+            materials.push_back(std::move(model.materials[material]));
+        }
+        material = static_cast<uint32_t>(kept[material]);
+        if (i < model.meshes.size()) model.meshes[i].material = material;
+    }
+    model.materials = std::move(materials);
 }
 
 enum class SetGlbKind { EndSet, Set1E, OpenSet, ToySet };
@@ -3839,42 +3862,58 @@ private:
     std::unordered_map<int, uint64_t> image_hashes_;
 };
 
-void ApplyGlowClipFlags(TextureManager& textures, const GpuMesh& gpu_mesh, const FmdlModel& src_model,
-                        const EndSetGlbReader& reader) {
-    bool updated = false;
-    const size_t n = std::min(gpu_mesh.submeshes.size(), src_model.mesh.submeshes.size());
-    for (size_t i = 0; i < n; ++i) {
-        if (!reader.IsGlowClipMaterial(src_model.mesh.submeshes[i].material)) continue;
-        const MaterialGpu* cur = textures.Material(gpu_mesh.submeshes[i].material);
-        if (!cur) continue;
-        MaterialGpu mg = *cur;
-        mg.flags |= gpu::kMatGlowClip;
-        textures.UpdateMaterial(gpu_mesh.submeshes[i].material, mg);
-        updated = true;
-    }
-    if (updated) {
-        textures.FlushMaterials();
-    }
 }
 
+struct ConceptLoop::ParsedSet {
+    std::string key_prefix;
+    std::vector<uint8_t> bytes;
+    EndSetGlbReader reader;
+
+    static std::string KeyPrefix(const std::string& rel_path, SetGlbKind kind, bool decals) {
+        const char* name = decals ? "swarm_decals" : kind == SetGlbKind::OpenSet ? "open_set" : kind == SetGlbKind::Set1E ? "set_1e"
+                         : kind == SetGlbKind::ToySet ? "toy_set" : "end_set";
+        return std::format("/Assets/concept/{}_{:016x}", name, Fnv1a64(rel_path));
+    }
+    static std::shared_ptr<ParsedSet> Read(const std::filesystem::path& full, std::string key_prefix, bool textures, SetGlbKind kind) {
+        auto bytes = ReadModelFile(full);
+        if (!bytes) {
+            LogWarn("concept: set not found: {}", pt::os::PathToUtf8(full));
+            return nullptr;
+        }
+        auto set = std::make_shared<ParsedSet>();
+        set->key_prefix = std::move(key_prefix);
+        set->bytes = std::move(*bytes);
+        if (!set->reader.Parse(set->bytes, set->key_prefix, textures, kind)) {
+            LogWarn("concept: failed to parse set {}", pt::os::PathToUtf8(full));
+            return nullptr;
+        }
+        return set;
+    }
+};
+
+std::shared_ptr<const ConceptLoop::ParsedSet> ConceptLoop::OpenSetGlb(const std::string& rel_path, int kind, std::string& converted_key) {
+    if (auto node = parsed_sets_.extract(rel_path)) {
+        converted_key = node.mapped()->key_prefix;
+        return node.mapped();
+    }
+    const auto set_kind = static_cast<SetGlbKind>(kind);
+    std::string key = ParsedSet::KeyPrefix(rel_path, set_kind, rel_path == kSwarmDecalsGlbPath);
+    const bool textures = converted_key != key;
+    auto set = ParsedSet::Read(ResolveAssetPath(rel_path), key, textures, set_kind);
+    if (set) converted_key = std::move(key);
+    return set;
+}
+
+const ModelEntry* ConceptLoop::GetSetModel(FmdlModel& model) {
+    KeepUsedMaterials(model);
+    return models_.Get(model.mesh.name, &model);
 }
 
 bool ConceptLoop::LoadOpenSet(const std::string& glb_rel_path, const std::string& lights_rel_path, uint64_t& next_lid) {
-    const std::filesystem::path full = ResolveAssetPath(glb_rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        LogWarn("concept: opening set glb not found: {}", pt::os::PathToUtf8(full));
-        return false;
-    }
-    const std::string key_prefix = std::format("/Assets/concept/open_set_{:016x}", Fnv1a64(glb_rel_path));
-    const bool need_tex = (open_set_converted_key_ != key_prefix);
-
-    EndSetGlbReader reader;
-    if (!reader.Parse(*bytes, key_prefix, need_tex, SetGlbKind::OpenSet)) {
-        LogWarn("concept: failed to parse opening set glb {}", glb_rel_path);
-        return false;
-    }
-    open_set_converted_key_ = key_prefix;
+    const auto set = OpenSetGlb(glb_rel_path, static_cast<int>(SetGlbKind::OpenSet), open_set_converted_key_);
+    if (!set) return false;
+    const std::string& key_prefix = set->key_prefix;
+    const EndSetGlbReader& reader = set->reader;
 
     const json::Value* nodes = reader.Doc().Find("nodes");
     if (!nodes || !nodes->IsArray()) return false;
@@ -4056,7 +4095,7 @@ bool ConceptLoop::LoadOpenSet(const std::string& glb_rel_path, const std::string
 
     FinalizeBounds(static_model);
     if (!static_model.mesh.submeshes.empty()) {
-        if (const ModelEntry* entry = models_.Get(static_model.mesh.name, &static_model); entry && entry->mesh) {
+        if (const ModelEntry* entry = GetSetModel(static_model); entry && entry->mesh) {
             PropInstance st;
             st.name = "open_set_static";
             st.mesh = entry->mesh.get();
@@ -4106,14 +4145,11 @@ bool ConceptLoop::LoadOpenSet(const std::string& glb_rel_path, const std::string
     }
 
     auto register_open_prop = [&](const std::string& pname, FmdlModel& mdl, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale,
-                                  bool visible, bool apply_glow_clip) {
+                                  bool visible, bool no_rays) {
         FinalizeBounds(mdl);
         if (mdl.mesh.submeshes.empty()) return;
-        const ModelEntry* entry = models_.Get(mdl.mesh.name, &mdl);
+        const ModelEntry* entry = GetSetModel(mdl);
         if (!entry || !entry->mesh) return;
-        if (apply_glow_clip) {
-            ApplyGlowClipFlags(models_.Textures(), *entry->mesh, mdl, reader);
-        }
         PropInstance p;
         p.name = pname;
         p.mesh = entry->mesh.get();
@@ -4121,7 +4157,7 @@ bool ConceptLoop::LoadOpenSet(const std::string& glb_rel_path, const std::string
         p.rot_deg = rot;
         p.scale = scale;
         p.visible = visible;
-        p.rt_exclude = apply_glow_clip;
+        p.rt_exclude = no_rays;
         p.source_id = next_source_id_++;
         prop_by_name_[p.name] = props_.size();
         props_.push_back(std::move(p));
@@ -4240,21 +4276,10 @@ bool ConceptLoop::LoadOpenSet(const std::string& glb_rel_path, const std::string
 }
 
 bool ConceptLoop::LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid) {
-    const std::filesystem::path full = ResolveAssetPath(glb_rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        LogWarn("concept: set_1e glb not found: {}", pt::os::PathToUtf8(full));
-        return false;
-    }
-    const std::string key_prefix = std::format("/Assets/concept/set_1e_{:016x}", Fnv1a64(glb_rel_path));
-    const bool need_tex = (set_1e_converted_key_ != key_prefix);
-
-    EndSetGlbReader reader;
-    if (!reader.Parse(*bytes, key_prefix, need_tex, SetGlbKind::Set1E)) {
-        LogWarn("concept: failed to parse set_1e glb {}", glb_rel_path);
-        return false;
-    }
-    set_1e_converted_key_ = key_prefix;
+    const auto set = OpenSetGlb(glb_rel_path, static_cast<int>(SetGlbKind::Set1E), set_1e_converted_key_);
+    if (!set) return false;
+    const std::string& key_prefix = set->key_prefix;
+    const EndSetGlbReader& reader = set->reader;
 
     const json::Value* nodes = reader.Doc().Find("nodes");
     if (!nodes || !nodes->IsArray()) return false;
@@ -4396,7 +4421,7 @@ bool ConceptLoop::LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid)
 
     FinalizeBounds(static_model);
     if (!static_model.mesh.submeshes.empty()) {
-        if (const ModelEntry* entry = models_.Get(static_model.mesh.name, &static_model); entry && entry->mesh) {
+        if (const ModelEntry* entry = GetSetModel(static_model); entry && entry->mesh) {
             PropInstance st;
             st.name = "set_1e_static";
             st.mesh = entry->mesh.get();
@@ -4428,14 +4453,11 @@ bool ConceptLoop::LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid)
         statics_.push_back(std::move(dl));
     }
 
-    auto register_1e_prop = [&](const std::string& pname, FmdlModel& mdl, bool visible, bool apply_glow_clip) {
+    auto register_1e_prop = [&](const std::string& pname, FmdlModel& mdl, bool visible) {
         FinalizeBounds(mdl);
         if (mdl.mesh.submeshes.empty()) return;
-        const ModelEntry* entry = models_.Get(mdl.mesh.name, &mdl);
+        const ModelEntry* entry = GetSetModel(mdl);
         if (!entry || !entry->mesh) return;
-        if (apply_glow_clip) {
-            ApplyGlowClipFlags(models_.Textures(), *entry->mesh, mdl, reader);
-        }
         PropInstance p;
         p.name = pname;
         p.mesh = entry->mesh.get();
@@ -4492,14 +4514,14 @@ bool ConceptLoop::LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid)
         append_orb_quad(glm::vec3(-0.440f, 0.260f, 15.545f), 0.13f, 0.115f);
     }
 
-    register_1e_prop("set_1e_lamp_glow", lamp_glow_model, false, false);
-    register_1e_prop("set_1e_lamp_halo", lamp_halo_model, false, true);
-    register_1e_prop("set_1e_toylamp_pink", toylamp_pink_model, false, false);
-    register_1e_prop("set_1e_toylamp_purple", toylamp_purple_model, false, false);
-    register_1e_prop("set_1e_pink_orb_halo", pink_orb_halo_model, false, true);
-    register_1e_prop("set_1e_welcome_letters", welcome_letters_model, true, false);
-    register_1e_prop("set_1e_extinguisher", extinguisher_model, true, false);
-    register_1e_prop("set_1e_floor_papers", floor_papers_model, true, false);
+    register_1e_prop("set_1e_lamp_glow", lamp_glow_model, false);
+    register_1e_prop("set_1e_lamp_halo", lamp_halo_model, false);
+    register_1e_prop("set_1e_toylamp_pink", toylamp_pink_model, false);
+    register_1e_prop("set_1e_toylamp_purple", toylamp_purple_model, false);
+    register_1e_prop("set_1e_pink_orb_halo", pink_orb_halo_model, false);
+    register_1e_prop("set_1e_welcome_letters", welcome_letters_model, true);
+    register_1e_prop("set_1e_extinguisher", extinguisher_model, true);
+    register_1e_prop("set_1e_floor_papers", floor_papers_model, true);
 
     auto add_1e_point_light = [&](const char* lname, glm::vec3 pos, glm::vec3 col, float radius, float outer_range) {
         LightInstance l;
@@ -4540,19 +4562,10 @@ bool ConceptLoop::LoadSet1E(const std::string& glb_rel_path, uint64_t& next_lid)
 }
 
 bool ConceptLoop::LoadSwarmDecals(const std::string& glb_rel_path) {
-    const std::filesystem::path full = ResolveAssetPath(glb_rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        return false;
-    }
-    const std::string key_prefix = std::format("/Assets/concept/swarm_decals_{:016x}", Fnv1a64(glb_rel_path));
-    const bool need_textures = (swarm_decals_converted_key_ != key_prefix);
-    EndSetGlbReader reader;
-    if (!reader.Parse(*bytes, key_prefix, need_textures, SetGlbKind::Set1E)) {
-        LogWarn("concept: failed to parse swarm decals GLB {}", glb_rel_path);
-        return false;
-    }
-    swarm_decals_converted_key_ = key_prefix;
+    const auto set = OpenSetGlb(glb_rel_path, static_cast<int>(SetGlbKind::Set1E), swarm_decals_converted_key_);
+    if (!set) return false;
+    const std::string& key_prefix = set->key_prefix;
+    const EndSetGlbReader& reader = set->reader;
 
     const json::Value* nodes = reader.Doc().Find("nodes");
     if (!nodes || !nodes->IsArray()) return false;
@@ -4569,7 +4582,7 @@ bool ConceptLoop::LoadSwarmDecals(const std::string& glb_rel_path) {
         reader.AppendMeshPrimitives(static_cast<int>(m->number), world, mdl, 0, -1, 0x120u, 0);
         FinalizeBounds(mdl);
         if (mdl.mesh.submeshes.empty()) continue;
-        const ModelEntry* entry = models_.Get(mdl.mesh.name, &mdl);
+        const ModelEntry* entry = GetSetModel(mdl);
         if (!entry || !entry->mesh) continue;
         PropInstance p;
         p.name = nname;
@@ -4643,21 +4656,10 @@ void ConceptLoop::LoadSwarm() {
 bool ConceptLoop::LoadToySet(const std::string& glb_rel_path, const std::string& lights_rel_path, uint64_t& next_lid) {
     SetToyPower(1.0f);
     toy_emitters_.clear();
-    const std::filesystem::path full = ResolveAssetPath(glb_rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        LogWarn("concept: toy set glb not found: {}", pt::os::PathToUtf8(full));
-        return false;
-    }
-    const std::string key_prefix = std::format("/Assets/concept/toy_set_{:016x}", Fnv1a64(glb_rel_path));
-    const bool need_tex = (toy_set_converted_key_ != key_prefix);
-
-    EndSetGlbReader reader;
-    if (!reader.Parse(*bytes, key_prefix, need_tex, SetGlbKind::ToySet)) {
-        LogWarn("concept: failed to parse toy set glb {}", glb_rel_path);
-        return false;
-    }
-    toy_set_converted_key_ = key_prefix;
+    const auto set = OpenSetGlb(glb_rel_path, static_cast<int>(SetGlbKind::ToySet), toy_set_converted_key_);
+    if (!set) return false;
+    const std::string& key_prefix = set->key_prefix;
+    const EndSetGlbReader& reader = set->reader;
 
     const json::Value* nodes = reader.Doc().Find("nodes");
     if (!nodes || !nodes->IsArray()) return false;
@@ -4799,7 +4801,7 @@ bool ConceptLoop::LoadToySet(const std::string& glb_rel_path, const std::string&
                     reader.AppendMeshPrimitives(static_cast<int>(mesh->number), glm::mat4(1.0f), model, 0, -1, 0u, 0);
                     FinalizeBounds(model);
                     if (model.mesh.submeshes.empty()) continue;
-                    const auto* entry = models_.Get(model.mesh.name, &model);
+                    const auto* entry = GetSetModel(model);
                     if (!entry || !entry->mesh) continue;
                     limb.mesh = entry->mesh.get();
                     track_emitters(*limb.mesh);
@@ -5001,7 +5003,7 @@ bool ConceptLoop::LoadToySet(const std::string& glb_rel_path, const std::string&
 
     FinalizeBounds(static_model);
     if (!static_model.mesh.submeshes.empty()) {
-        if (const ModelEntry* entry = models_.Get(static_model.mesh.name, &static_model); entry && entry->mesh) {
+        if (const ModelEntry* entry = GetSetModel(static_model); entry && entry->mesh) {
             PropInstance st;
             st.name = "toy_set_static";
             st.mesh = entry->mesh.get();
@@ -5035,14 +5037,11 @@ bool ConceptLoop::LoadToySet(const std::string& glb_rel_path, const std::string&
     }
 
     auto register_toy_prop = [&](const std::string& pname, FmdlModel& mdl, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale,
-                                 bool visible, bool apply_glow_clip) {
+                                 bool visible, bool no_rays) {
         FinalizeBounds(mdl);
         if (mdl.mesh.submeshes.empty()) return;
-        const ModelEntry* entry = models_.Get(mdl.mesh.name, &mdl);
+        const ModelEntry* entry = GetSetModel(mdl);
         if (!entry || !entry->mesh) return;
-        if (apply_glow_clip) {
-            ApplyGlowClipFlags(models_.Textures(), *entry->mesh, mdl, reader);
-        }
         PropInstance p;
         p.name = pname;
         p.mesh = entry->mesh.get();
@@ -5050,7 +5049,7 @@ bool ConceptLoop::LoadToySet(const std::string& glb_rel_path, const std::string&
         p.rot_deg = rot;
         p.scale = scale;
         p.visible = visible;
-        p.rt_exclude = apply_glow_clip;
+        p.rt_exclude = no_rays;
         p.source_id = next_source_id_++;
         prop_by_name_[p.name] = props_.size();
         props_.push_back(std::move(p));
@@ -5232,21 +5231,10 @@ bool ConceptLoop::LoadEndSet(const std::string& glb_rel_path) {
         CancelAsyncPreload();
     }
 
-    const std::filesystem::path full = ResolveAssetPath(glb_rel_path);
-    const auto bytes = ReadModelFile(full);
-    if (!bytes) {
-        LogWarn("concept: missing end set glb {}", pt::os::PathToUtf8(full));
-        return false;
-    }
-    const std::string key_prefix = std::format("/Assets/concept/end_set_{:016x}", Fnv1a64(glb_rel_path));
-    const bool need_tex = (end_set_converted_key_ != key_prefix);
-
-    EndSetGlbReader reader;
-    if (!reader.Parse(*bytes, key_prefix, need_tex)) {
-        LogWarn("concept: failed to parse end set glb {}", glb_rel_path);
-        return false;
-    }
-    end_set_converted_key_ = key_prefix;
+    const auto set = OpenSetGlb(glb_rel_path, static_cast<int>(SetGlbKind::EndSet), end_set_converted_key_);
+    if (!set) return false;
+    const std::string& key_prefix = set->key_prefix;
+    const EndSetGlbReader& reader = set->reader;
 
     const json::Value* nodes = reader.Doc().Find("nodes");
     if (!nodes || !nodes->IsArray()) return false;
@@ -5485,9 +5473,8 @@ bool ConceptLoop::LoadEndSet(const std::string& glb_rel_path) {
 
     FinalizeBounds(static_model);
     if (!static_model.mesh.submeshes.empty()) {
-        const ModelEntry* entry = models_.Get(static_model.mesh.name, &static_model);
+        const ModelEntry* entry = GetSetModel(static_model);
         if (entry && entry->mesh) {
-            ApplyGlowClipFlags(models_.Textures(), *entry->mesh, static_model, reader);
             PropInstance st;
             st.name = "end_set_static";
             st.mesh = entry->mesh.get();
@@ -5498,9 +5485,8 @@ bool ConceptLoop::LoadEndSet(const std::string& glb_rel_path) {
     }
 
     for (auto& pd : dynamics) {
-        const ModelEntry* entry = models_.Get(pd.model.mesh.name, &pd.model);
+        const ModelEntry* entry = GetSetModel(pd.model);
         if (!entry || !entry->mesh) continue;
-        ApplyGlowClipFlags(models_.Textures(), *entry->mesh, pd.model, reader);
         PropInstance p;
         p.name = pd.name;
         p.mesh = entry->mesh.get();
@@ -5564,9 +5550,8 @@ bool ConceptLoop::LoadEndSet(const std::string& glb_rel_path) {
             sm.meshes.push_back(info);
         }
         FinalizeBounds(sm);
-        const ModelEntry* entry = models_.Get(sm.mesh.name, &sm);
+        const ModelEntry* entry = GetSetModel(sm);
         if (!entry || !entry->mesh) return;
-        ApplyGlowClipFlags(models_.Textures(), *entry->mesh, sm, reader);
         PropInstance p;
         p.name = pname;
         p.mesh = entry->mesh.get();
@@ -5956,36 +5941,112 @@ struct ConceptLoop::PreloadState {
     };
     struct ParsedStaticGlb {
         std::string asset_key;
-        FmdlModel parsed;
+        std::shared_ptr<FmdlModel> parsed;
+    };
+    struct AnimSpec {
+        std::string name;
+        std::string manifest_rel;
+        std::filesystem::path manifest_full;
     };
 
     std::thread worker;
     std::atomic<bool> worker_done{false};
     bool worker_joined = false;
     bool end_set_only = false;
-    bool open_tex_done = false;
-    bool set_1e_tex_done = false;
-    bool swarm_decals_tex_done = false;
-    bool toy_tex_done = false;
-    bool end_tex_done = false;
-    std::string open_key_prefix;
-    std::string set_1e_key_prefix;
-    std::string swarm_decals_key_prefix;
-    std::string toy_key_prefix;
-    std::string end_key_prefix;
+    std::unordered_map<std::string, std::shared_ptr<ParsedSet>> sets;
+    uint32_t texture_limit = 0;
 
     bool has_hsh_native_mat = false;
     FmdlMaterial hsh_native_mat;
     std::unordered_set<std::string> already_uploaded_tex;
 
     using Image = TextureManager::DecodedModImage;
-    static constexpr size_t kImageWindow = 24;
+    static constexpr size_t kImageWindow = 16;
     std::array<std::optional<Image>, kImageWindow> decoded;
     std::mutex image_mutex;
     std::condition_variable image_space;
     size_t tex_cursor = 0;
     size_t texture_count = 0;
-    bool cancelled = false;
+    std::atomic<bool> cancelled{false};
+
+    void RunJobs(const std::vector<std::function<void()>>& jobs, unsigned max_threads) {
+        const unsigned hw = std::clamp(std::thread::hardware_concurrency(), 2u, max_threads + 1) - 1;
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> pool;
+        for (size_t t = 0; t < std::min<size_t>(hw, jobs.size()); ++t) {
+            pool.emplace_back([&] {
+                for (size_t i; !cancelled && (i = next.fetch_add(1)) < jobs.size();) jobs[i]();
+            });
+        }
+        for (auto& thread : pool) thread.join();
+    }
+
+    ParsedAnimProp ReadAnimProp(const AnimSpec& spec) const {
+        const auto text = ReadTextFile(spec.manifest_full);
+        if (!text) return {};
+        ParsedAnimProp item;
+        item.name = spec.name;
+        item.manifest_rel = spec.manifest_rel;
+        std::string err;
+        if (!json::Parse(*text, item.manifest_doc, &err) || !item.manifest_doc.IsObject()) return {};
+        const json::Value* materials_json = item.manifest_doc.Find("materials");
+        item.has_materials_cfg = materials_json && materials_json->IsObject() && !materials_json->object.empty();
+        const std::string native_fmdl = item.manifest_doc.String("native_fmdl");
+        const std::string cache_scope = item.has_materials_cfg
+            ? spec.manifest_rel
+            : (!native_fmdl.empty() ? ("native:" + native_fmdl) : std::string{});
+        const std::string model_rel = JoinRelPath(spec.manifest_rel, item.manifest_doc.String("model"));
+        const std::string vac_rel = JoinRelPath(spec.manifest_rel, item.manifest_doc.String("vertex_cache"));
+        if (model_rel.empty() || vac_rel.empty()) return {};
+
+        const std::filesystem::path model_full = spec.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("model"));
+        const std::filesystem::path vac_full = spec.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("vertex_cache"));
+        const auto glb_bytes = ReadModelFile(model_full);
+        if (!glb_bytes) return {};
+        item.asset_key = cache_scope.empty() ? ("/Assets/concept/" + model_rel)
+                                             : ("/Assets/concept/" + cache_scope + "::" + model_rel);
+        item.parsed = std::make_shared<FmdlModel>();
+        if (!LoadGltfModel(*glb_bytes, item.asset_key, nullptr, *item.parsed, &err)) return {};
+        if (!native_fmdl.empty() && has_hsh_native_mat) {
+            for (FmdlMaterial& pm : item.parsed->materials) {
+                const std::string orig_name = pm.name;
+                if (item.parsed->materials.size() > 1 && orig_name != "hsh_skin_white_male" &&
+                    orig_name.find("hsh_skin") == std::string::npos) {
+                    continue;
+                }
+                pm = hsh_native_mat;
+                pm.name = orig_name;
+            }
+        }
+        item.sub_mat_names = CollectSubmeshMaterialNames(*item.parsed);
+        ApplyConceptMaterialPreUpload(*item.parsed, item.has_materials_cfg ? materials_json : nullptr, item.sub_mat_names);
+
+        auto vac = std::make_shared<VertexAnimCache>();
+        if (LoadVertexAnimCache(vac_full, *vac, &err) && vac->vertex_count == item.parsed->mesh.vertices.size()) {
+            item.vac = std::move(vac);
+            item.fps = static_cast<float>(item.manifest_doc.Number("fps", item.vac->fps));
+            item.start_frame = static_cast<float>(item.manifest_doc.Number("start_frame", item.vac->start_frame));
+            item.rt_exclude = item.manifest_doc.Bool("rt_exclude", false);
+            item.ok = true;
+        }
+        return item;
+    }
+
+    std::vector<std::string> TextureList() const {
+        std::vector<std::string> list;
+        std::unordered_set<std::string> seen;
+        const auto add = [&](const std::vector<FmdlMaterial>& materials) {
+            for (const FmdlMaterial& m : materials) {
+                for (const auto& [slot, path] : m.textures) {
+                    if (!path.empty() && !already_uploaded_tex.contains(path) && seen.insert(path).second) list.push_back(path);
+                }
+            }
+        };
+        for (const auto& [rel, set] : sets) add(set->reader.Materials());
+        for (const auto& glb : static_glbs) add(glb.parsed->materials);
+        for (const auto& item : anim_props) add(item.parsed->materials);
+        return list;
+    }
 
     void DecodeTextures(const std::vector<std::string>& paths, unsigned max_threads) {
         const unsigned hw = std::clamp(std::thread::hardware_concurrency(), 1u, max_threads);
@@ -6004,7 +6065,7 @@ struct ConceptLoop::PreloadState {
                         if (cancelled) return;
                     }
                     Image image;
-                    const bool ok = TextureManager::DecodeModImageAsync(paths[i], image);
+                    const bool ok = TextureManager::DecodeModImageAsync(paths[i], image, texture_limit);
                     std::lock_guard lock(image_mutex);
                     if (cancelled) return;
                     if (ok) ++texture_count;
@@ -6059,12 +6120,25 @@ bool ConceptLoop::IsPreloadWorkerRunning() const {
 }
 
 void ConceptLoop::CancelAsyncPreload() {
+    parsed_sets_.clear();
+    parsed_models_.clear();
     if (!preload_) return;
     preload_->CancelDecode();
     if (preload_->worker.joinable()) {
         preload_->worker.join();
     }
     preload_.reset();
+}
+
+uint32_t ConceptLoop::TextureLimit() const {
+    double used = 0.0, budget = 0.0;
+    models_.Scene().Gpu().DeviceLocalUsage(used, budget);
+    if (budget <= 0.0) return 0;
+    double free_mb = (budget - used) / 1048576.0;
+    if (const char* test = std::getenv("PT_TEST_VRAM_FREE_MB")) free_mb = std::atof(test);
+    const uint32_t limit = free_mb >= 4700.0 ? 0u : free_mb >= 3700.0 ? 2048u : free_mb >= 2200.0 ? 1024u : 512u;
+    LogInfo("concept: {:.0f} MB of video memory free, {}", free_mb, limit ? std::format("textures up to {} px", limit) : std::string("textures in full size"));
+    return limit;
 }
 
 void ConceptLoop::BeginAsyncPreload() {
@@ -6088,11 +6162,20 @@ void ConceptLoop::BeginAsyncPreload() {
     }
     st->already_uploaded_tex = models_.Textures().Names();
 
-    const std::filesystem::path open_path = ResolveAssetPath(kOpenSetGlbPath);
-    const std::filesystem::path set_1e_path = ResolveAssetPath(kSet1EGlbPath);
-    const std::filesystem::path swarm_decals_path = ResolveAssetPath(kSwarmDecalsGlbPath);
-    const std::filesystem::path toy_path = ResolveAssetPath(kToySetGlbPath);
-    const std::filesystem::path end_path = ResolveAssetPath(kEndSetGlbPath);
+    st->texture_limit = texture_limit_ = TextureLimit();
+    models_.Textures().SetModImageLimit(texture_limit_);
+
+    struct SetSpec {
+        std::string rel;
+        SetGlbKind kind;
+        std::filesystem::path full;
+    };
+    std::vector<SetSpec> set_specs;
+    for (const auto& [rel, kind] : std::initializer_list<std::pair<const char*, SetGlbKind>>{
+             {kEndSetGlbPath, SetGlbKind::EndSet}, {kOpenSetGlbPath, SetGlbKind::OpenSet}, {kSet1EGlbPath, SetGlbKind::Set1E},
+             {kToySetGlbPath, SetGlbKind::ToySet}, {kSwarmDecalsGlbPath, SetGlbKind::Set1E}}) {
+        set_specs.push_back({rel, kind, ResolveAssetPath(rel)});
+    }
     const std::filesystem::path content_dir = content_dir_;
     const std::filesystem::path fig1c_poses_path = ResolveAssetPath("fig1c_world_poses.json");
     const std::filesystem::path door_angles_path = ResolveAssetPath("shot1c_door.json");
@@ -6112,12 +6195,7 @@ void ConceptLoop::BeginAsyncPreload() {
         }
     }
 
-    struct AnimSpec {
-        std::string name;
-        std::string manifest_rel;
-        std::filesystem::path manifest_full;
-    };
-    std::vector<AnimSpec> anim_specs;
+    std::vector<PreloadState::AnimSpec> anim_specs;
     for (const std::pair<const char*, const char*>& entry : std::vector<std::pair<const char*, const char*>>{
              {"fig1c_child", "props/fig1c_m01/fig1c_child/prop.json"},
              {"fig1c_adult", "props/fig1c_m01/fig1c_adult/prop.json"},
@@ -6146,221 +6224,128 @@ void ConceptLoop::BeginAsyncPreload() {
         }
     }
 
-    st->open_key_prefix = std::format("/Assets/concept/open_set_{:016x}", Fnv1a64(kOpenSetGlbPath));
-    st->set_1e_key_prefix = std::format("/Assets/concept/set_1e_{:016x}", Fnv1a64(kSet1EGlbPath));
-    st->swarm_decals_key_prefix = std::format("/Assets/concept/swarm_decals_{:016x}", Fnv1a64(kSwarmDecalsGlbPath));
-    st->toy_key_prefix = std::format("/Assets/concept/toy_set_{:016x}", Fnv1a64(kToySetGlbPath));
-    st->end_key_prefix = std::format("/Assets/concept/end_set_{:016x}", Fnv1a64(kEndSetGlbPath));
-
-    st->worker = std::thread([st, open_path, set_1e_path, swarm_decals_path, toy_path, end_path, content_dir, fig1c_poses_path, door_angles_path,
+    st->worker = std::thread([st, content_dir, fig1c_poses_path, door_angles_path, set_specs = std::move(set_specs),
                               static_specs = std::move(static_specs), anim_specs = std::move(anim_specs)]() {
         const auto t0 = std::chrono::steady_clock::now();
-        std::unordered_set<std::string> tex_set;
-        auto collect_mats = [&](const std::vector<FmdlMaterial>& mats) {
-            for (const FmdlMaterial& m : mats) {
-                for (const auto& [slot, path] : m.textures) {
-                    if (!path.empty()) tex_set.insert(path);
-                }
-            }
-        };
-
-        if (const auto bytes = ReadModelFile(open_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->open_key_prefix, true, SetGlbKind::OpenSet)) {
-                st->open_tex_done = true;
-                collect_mats(reader.Materials());
-            }
+        const auto elapsed = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
+        std::vector<std::shared_ptr<ParsedSet>> sets(set_specs.size());
+        std::vector<std::shared_ptr<FmdlModel>> statics(static_specs.size());
+        std::vector<PreloadState::ParsedAnimProp> anims(anim_specs.size());
+        std::vector<std::function<void()>> jobs;
+        for (size_t i = 0; i < static_specs.size(); ++i) {
+            jobs.push_back([&, i] {
+                const auto bytes = ReadModelFile(static_specs[i].full);
+                auto parsed = std::make_shared<FmdlModel>();
+                std::string err;
+                if (bytes && LoadGltfModel(*bytes, "/Assets/concept/" + static_specs[i].rel, nullptr, *parsed, &err)) statics[i] = std::move(parsed);
+            });
         }
-        if (const auto bytes = ReadModelFile(set_1e_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->set_1e_key_prefix, true, SetGlbKind::Set1E)) {
-                st->set_1e_tex_done = true;
-                collect_mats(reader.Materials());
-            }
+        for (size_t i = 0; i < set_specs.size(); ++i) {
+            jobs.push_back([&, i] {
+                const SetSpec& spec = set_specs[i];
+                sets[i] = ParsedSet::Read(spec.full, ParsedSet::KeyPrefix(spec.rel, spec.kind, spec.rel == kSwarmDecalsGlbPath), true, spec.kind);
+            });
         }
-        if (const auto bytes = ReadModelFile(swarm_decals_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->swarm_decals_key_prefix, true, SetGlbKind::Set1E)) {
-                st->swarm_decals_tex_done = true;
-                collect_mats(reader.Materials());
-            }
+        for (size_t i = 0; i < anim_specs.size(); ++i) {
+            jobs.push_back([&, i] { anims[i] = st->ReadAnimProp(anim_specs[i]); });
         }
-        if (const auto bytes = ReadModelFile(toy_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->toy_key_prefix, true, SetGlbKind::ToySet)) {
-                st->toy_tex_done = true;
-                collect_mats(reader.Materials());
-            }
-        }
-        if (const auto bytes = ReadModelFile(end_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->end_key_prefix, true, SetGlbKind::EndSet)) {
-                st->end_tex_done = true;
-                collect_mats(reader.Materials());
-            }
-        }
-
-        for (const auto& sp : static_specs) {
-            const auto bytes = ReadModelFile(sp.full);
-            if (!bytes) continue;
-            PreloadState::ParsedStaticGlb out;
-            out.asset_key = "/Assets/concept/" + sp.rel;
-            std::string err;
-            if (LoadGltfModel(*bytes, out.asset_key, nullptr, out.parsed, &err)) {
-                collect_mats(out.parsed.materials);
-                st->static_glbs.push_back(std::move(out));
-            }
-        }
-
-        std::unordered_map<std::string, size_t> manifest_cache_idx;
-        for (const auto& ap : anim_specs) {
-            if (auto cit = manifest_cache_idx.find(ap.manifest_rel); cit != manifest_cache_idx.end()) {
-                auto dup = st->anim_props[cit->second];
-                dup.name = ap.name;
-                st->anim_props.push_back(std::move(dup));
-                continue;
-            }
-            const auto text = ReadTextFile(ap.manifest_full);
-            if (!text) continue;
-            PreloadState::ParsedAnimProp item;
-            item.name = ap.name;
-            item.manifest_rel = ap.manifest_rel;
-            std::string err;
-            if (!json::Parse(*text, item.manifest_doc, &err) || !item.manifest_doc.IsObject()) continue;
-            const json::Value* materials_json = item.manifest_doc.Find("materials");
-            item.has_materials_cfg = materials_json && materials_json->IsObject() && !materials_json->object.empty();
-            const std::string native_fmdl = item.manifest_doc.String("native_fmdl");
-            const std::string cache_scope = item.has_materials_cfg
-                ? ap.manifest_rel
-                : (!native_fmdl.empty() ? ("native:" + native_fmdl) : std::string{});
-            const std::string model_rel = JoinRelPath(ap.manifest_rel, item.manifest_doc.String("model"));
-            const std::string vac_rel = JoinRelPath(ap.manifest_rel, item.manifest_doc.String("vertex_cache"));
-            if (model_rel.empty() || vac_rel.empty()) continue;
-
-            const std::filesystem::path model_full = ap.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("model"));
-            const std::filesystem::path vac_full = ap.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("vertex_cache"));
-            const auto glb_bytes = ReadModelFile(model_full);
-            if (!glb_bytes) continue;
-            item.asset_key = cache_scope.empty() ? ("/Assets/concept/" + model_rel)
-                                                 : ("/Assets/concept/" + cache_scope + "::" + model_rel);
-            item.parsed = std::make_shared<FmdlModel>();
-            if (!LoadGltfModel(*glb_bytes, item.asset_key, nullptr, *item.parsed, &err)) continue;
-            if (!native_fmdl.empty() && st->has_hsh_native_mat) {
-                for (FmdlMaterial& pm : item.parsed->materials) {
-                    const std::string orig_name = pm.name;
-                    if (item.parsed->materials.size() > 1 && orig_name != "hsh_skin_white_male" &&
-                        orig_name.find("hsh_skin") == std::string::npos) {
-                        continue;
-                    }
-                    pm = st->hsh_native_mat;
-                    pm.name = orig_name;
-                }
-            }
-            item.sub_mat_names = CollectSubmeshMaterialNames(*item.parsed);
-            ApplyConceptMaterialPreUpload(*item.parsed, item.has_materials_cfg ? materials_json : nullptr, item.sub_mat_names);
-            collect_mats(item.parsed->materials);
-
-            auto vac = std::make_shared<VertexAnimCache>();
-            if (LoadVertexAnimCache(vac_full, *vac, &err) && vac->vertex_count == item.parsed->mesh.vertices.size()) {
-                item.vac = std::move(vac);
-                item.fps = static_cast<float>(item.manifest_doc.Number("fps", item.vac->fps));
-                item.start_frame = static_cast<float>(item.manifest_doc.Number("start_frame", item.vac->start_frame));
-                item.rt_exclude = item.manifest_doc.Bool("rt_exclude", false);
-                item.ok = true;
-                manifest_cache_idx[ap.manifest_rel] = st->anim_props.size();
-                st->anim_props.push_back(std::move(item));
-            }
-        }
-
-        std::vector<std::string> tex_list;
-        tex_list.reserve(tex_set.size());
-        for (const std::string& t : tex_set) {
-            if (!st->already_uploaded_tex.contains(t)) tex_list.push_back(t);
-        }
-        st->DecodeTextures(tex_list, 8);
-
+        std::vector<std::filesystem::path> clips;
         std::error_code ec;
-        const std::filesystem::path audio_dir = content_dir / "audio";
-        if (std::filesystem::is_directory(audio_dir, ec)) {
-            for (const auto& de : std::filesystem::directory_iterator(audio_dir, ec)) {
-                if (!de.is_regular_file(ec) || de.path().extension() != ".ogg") continue;
-                const auto ogg = ReadBinaryFile(de.path());
-                if (!ogg) continue;
+        for (const auto& de : std::filesystem::directory_iterator(content_dir / "audio", ec)) {
+            if (de.is_regular_file(ec) && de.path().extension() == ".ogg") clips.push_back(de.path());
+        }
+        std::mutex audio_mutex;
+        for (const auto& clip : clips) {
+            jobs.push_back([&] {
+                const auto ogg = ReadBinaryFile(clip);
                 LisaDatePcm pcm;
-                if (LisaDateDecodeOgg(*ogg, pcm)) {
-                    CachedPcm c;
-                    c.rate = pcm.rate;
-                    c.channels = pcm.channels;
-                    c.samples = std::move(pcm.samples);
-                    st->decoded_audio.emplace(de.path().stem().string(), std::move(c));
-                }
-            }
+                if (!ogg || !LisaDateDecodeOgg(*ogg, pcm)) return;
+                CachedPcm c;
+                c.rate = pcm.rate;
+                c.channels = pcm.channels;
+                c.samples = std::move(pcm.samples);
+                std::lock_guard lock(audio_mutex);
+                st->decoded_audio.emplace(clip.stem().string(), std::move(c));
+            });
         }
-
-        if (const auto text = ReadTextFile(fig1c_poses_path)) {
-            json::Value doc;
-            std::string err;
-            if (json::Parse(*text, doc, &err) && doc.IsObject()) {
-                const json::Value* frames_obj = doc.Find("frames");
-                const json::Value* root = (frames_obj && frames_obj->IsObject()) ? frames_obj : &doc;
-                for (const auto& [k, v] : root->object) {
-                    if (!v.IsObject()) continue;
-                    int fi = 0;
-                    try { fi = std::stoi(k); } catch (...) { continue; }
-                    if (const json::Value* hb = v.Find("child_head_bone"); hb && hb->IsArray()) {
-                        std::array<float, 16> m{};
-                        bool ok_m = false;
-                        if (hb->Size() == 4 && hb->At(0)->IsArray() && hb->At(0)->Size() >= 4) {
-                            for (size_t r = 0; r < 4; ++r) {
-                                const json::Value* row = hb->At(r);
-                                for (size_t c = 0; c < 4; ++c) m[r * 4 + c] = static_cast<float>(row->At(c)->number);
-                            }
-                            ok_m = true;
-                        } else if (hb->Size() >= 16) {
-                            for (size_t i = 0; i < 16; ++i) m[i] = static_cast<float>(hb->At(i)->number);
-                            ok_m = true;
-                        }
-                        if (ok_m) st->fig1c_head_poses[fi] = m;
-                    }
-                    if (const json::Value* tb = v.Find("toy_ball"); tb && tb->IsObject() && tb->Bool("active", false)) {
-                        if (const json::Value* w = tb->Find("world"); w && w->IsArray()) {
-                            if (w->Size() == 4 && w->At(0)->IsArray() && w->At(0)->Size() >= 4) {
-                                st->fig1c_ball_poses[fi] = glm::vec3(static_cast<float>(w->At(0)->At(3)->number),
-                                                                     static_cast<float>(w->At(1)->At(3)->number),
-                                                                     static_cast<float>(w->At(2)->At(3)->number));
-                            } else if (w->Size() >= 16) {
-                                st->fig1c_ball_poses[fi] = glm::vec3(static_cast<float>(w->At(3)->number),
-                                                                     static_cast<float>(w->At(7)->number),
-                                                                     static_cast<float>(w->At(11)->number));
-                            }
-                        }
-                    }
-                    if (const json::Value* ke = v.Find("key_light_energy_W")) {
-                        st->fig1c_key_energies[fi] = static_cast<float>(ke->number);
-                    }
-                }
-            }
-        }
-        if (const auto text = ReadTextFile(door_angles_path)) {
-            json::Value doc;
-            std::string err;
-            if (json::Parse(*text, doc, &err) && doc.IsObject()) {
-                if (const json::Value* frames = doc.Find("frames"); frames && frames->IsObject()) {
-                    for (const auto& [k, v] : frames->object) {
+        jobs.push_back([&] {
+            if (const auto text = ReadTextFile(fig1c_poses_path)) {
+                json::Value doc;
+                std::string err;
+                if (json::Parse(*text, doc, &err) && doc.IsObject()) {
+                    const json::Value* frames_obj = doc.Find("frames");
+                    const json::Value* root = (frames_obj && frames_obj->IsObject()) ? frames_obj : &doc;
+                    for (const auto& [k, v] : root->object) {
                         if (!v.IsObject()) continue;
                         int fi = 0;
                         try { fi = std::stoi(k); } catch (...) { continue; }
-                        if (const json::Value* ang = v.Find("door_open_deg")) {
-                            st->shot1c_door_angles[fi] = static_cast<float>(ang->number);
+                        if (const json::Value* hb = v.Find("child_head_bone"); hb && hb->IsArray()) {
+                            std::array<float, 16> m{};
+                            bool ok_m = false;
+                            if (hb->Size() == 4 && hb->At(0)->IsArray() && hb->At(0)->Size() >= 4) {
+                                for (size_t r = 0; r < 4; ++r) {
+                                    const json::Value* row = hb->At(r);
+                                    for (size_t c = 0; c < 4; ++c) m[r * 4 + c] = static_cast<float>(row->At(c)->number);
+                                }
+                                ok_m = true;
+                            } else if (hb->Size() >= 16) {
+                                for (size_t i = 0; i < 16; ++i) m[i] = static_cast<float>(hb->At(i)->number);
+                                ok_m = true;
+                            }
+                            if (ok_m) st->fig1c_head_poses[fi] = m;
+                        }
+                        if (const json::Value* tb = v.Find("toy_ball"); tb && tb->IsObject() && tb->Bool("active", false)) {
+                            if (const json::Value* w = tb->Find("world"); w && w->IsArray()) {
+                                if (w->Size() == 4 && w->At(0)->IsArray() && w->At(0)->Size() >= 4) {
+                                    st->fig1c_ball_poses[fi] = glm::vec3(static_cast<float>(w->At(0)->At(3)->number),
+                                                                         static_cast<float>(w->At(1)->At(3)->number),
+                                                                         static_cast<float>(w->At(2)->At(3)->number));
+                                } else if (w->Size() >= 16) {
+                                    st->fig1c_ball_poses[fi] = glm::vec3(static_cast<float>(w->At(3)->number),
+                                                                         static_cast<float>(w->At(7)->number),
+                                                                         static_cast<float>(w->At(11)->number));
+                                }
+                            }
+                        }
+                        if (const json::Value* ke = v.Find("key_light_energy_W")) {
+                            st->fig1c_key_energies[fi] = static_cast<float>(ke->number);
                         }
                     }
                 }
             }
-        }
+            if (const auto text = ReadTextFile(door_angles_path)) {
+                json::Value doc;
+                std::string err;
+                if (json::Parse(*text, doc, &err) && doc.IsObject()) {
+                    if (const json::Value* frames = doc.Find("frames"); frames && frames->IsObject()) {
+                        for (const auto& [k, v] : frames->object) {
+                            if (!v.IsObject()) continue;
+                            int fi = 0;
+                            try { fi = std::stoi(k); } catch (...) { continue; }
+                            if (const json::Value* ang = v.Find("door_open_deg")) {
+                                st->shot1c_door_angles[fi] = static_cast<float>(ang->number);
+                            }
+                        }
+                    }
+                }
+            }
 
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        LogInfo("concept: async preload worker finished in {:.1f} ms ({} textures, {} static glbs, {} anim props, {} audio clips)",
-                ms, st->texture_count, st->static_glbs.size(), st->anim_props.size(), st->decoded_audio.size());
+        });
+        st->RunJobs(jobs, 8);
+        for (size_t i = 0; i < sets.size(); ++i) {
+            if (sets[i]) st->sets[set_specs[i].rel] = std::move(sets[i]);
+        }
+        for (size_t i = 0; i < statics.size(); ++i) {
+            if (statics[i]) st->static_glbs.push_back({"/Assets/concept/" + static_specs[i].rel, std::move(statics[i])});
+        }
+        for (auto& item : anims) {
+            if (item.ok) st->anim_props.push_back(std::move(item));
+        }
+        const double read_ms = elapsed();
+        st->DecodeTextures(st->TextureList(), 8);
+
+        LogInfo("concept: async preload worker finished in {:.1f} ms, the files in {:.1f} ms ({} textures, {} static glbs, {} anim props, {} audio clips)",
+                elapsed(), read_ms, st->texture_count, st->static_glbs.size(), st->anim_props.size(), st->decoded_audio.size());
         st->worker_done.store(true, std::memory_order_release);
     });
 }
@@ -6385,15 +6370,11 @@ void ConceptLoop::BeginEndSetAsyncPreload() {
         }
     }
     st->already_uploaded_tex = models_.Textures().Names();
+    st->texture_limit = texture_limit_ = TextureLimit();
+    models_.Textures().SetModImageLimit(texture_limit_);
     const std::filesystem::path end_path = ResolveAssetPath(kEndSetGlbPath);
-    st->end_key_prefix = std::format("/Assets/concept/end_set_{:016x}", Fnv1a64(kEndSetGlbPath));
 
-    struct AnimSpec {
-        std::string name;
-        std::string manifest_rel;
-        std::filesystem::path manifest_full;
-    };
-    std::vector<AnimSpec> anim_specs;
+    std::vector<PreloadState::AnimSpec> anim_specs;
     for (const std::pair<const char*, const char*>& entry : std::vector<std::pair<const char*, const char*>>{
              {"hsh_bound", "props/hsh/hsh_bound_v2.json"},
              {"hsh_brace", "props/hsh/hsh_brace_v2.json"},
@@ -6409,79 +6390,13 @@ void ConceptLoop::BeginEndSetAsyncPreload() {
 
     st->worker = std::thread([st, end_path, anim_specs = std::move(anim_specs)]() {
         const auto t0 = std::chrono::steady_clock::now();
-        std::unordered_set<std::string> tex_set;
-        auto collect_mats = [&](const std::vector<FmdlMaterial>& mats) {
-            for (const FmdlMaterial& m : mats) {
-                for (const auto& [slot, path] : m.textures) {
-                    if (!path.empty()) tex_set.insert(path);
-                }
-            }
-        };
-
-        if (const auto bytes = ReadModelFile(end_path)) {
-            EndSetGlbReader reader;
-            if (reader.Parse(*bytes, st->end_key_prefix, true, SetGlbKind::EndSet)) {
-                st->end_tex_done = true;
-                collect_mats(reader.Materials());
-            }
+        if (auto set = ParsedSet::Read(end_path, ParsedSet::KeyPrefix(kEndSetGlbPath, SetGlbKind::EndSet, false), true, SetGlbKind::EndSet)) {
+            st->sets[kEndSetGlbPath] = std::move(set);
         }
-
-        for (const auto& ap : anim_specs) {
-            const auto text = ReadTextFile(ap.manifest_full);
-            if (!text) continue;
-            PreloadState::ParsedAnimProp item;
-            item.name = ap.name;
-            item.manifest_rel = ap.manifest_rel;
-            std::string err;
-            if (!json::Parse(*text, item.manifest_doc, &err) || !item.manifest_doc.IsObject()) continue;
-            const json::Value* materials_json = item.manifest_doc.Find("materials");
-            item.has_materials_cfg = materials_json && materials_json->IsObject() && !materials_json->object.empty();
-            const std::string native_fmdl = item.manifest_doc.String("native_fmdl");
-            const std::string cache_scope = item.has_materials_cfg
-                ? ap.manifest_rel
-                : (!native_fmdl.empty() ? ("native:" + native_fmdl) : std::string{});
-            const std::string model_rel = JoinRelPath(ap.manifest_rel, item.manifest_doc.String("model"));
-            const std::string vac_rel = JoinRelPath(ap.manifest_rel, item.manifest_doc.String("vertex_cache"));
-            if (model_rel.empty() || vac_rel.empty()) continue;
-            const std::filesystem::path model_full = ap.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("model"));
-            const std::filesystem::path vac_full = ap.manifest_full.parent_path() / pt::os::PathFromUtf8(item.manifest_doc.String("vertex_cache"));
-            const auto glb_bytes = ReadModelFile(model_full);
-            if (!glb_bytes) continue;
-            item.asset_key = cache_scope.empty() ? ("/Assets/concept/" + model_rel)
-                                                 : ("/Assets/concept/" + cache_scope + "::" + model_rel);
-            item.parsed = std::make_shared<FmdlModel>();
-            if (!LoadGltfModel(*glb_bytes, item.asset_key, nullptr, *item.parsed, &err)) continue;
-            if (!native_fmdl.empty() && st->has_hsh_native_mat) {
-                for (FmdlMaterial& pm : item.parsed->materials) {
-                    const std::string orig_name = pm.name;
-                    if (item.parsed->materials.size() > 1 && orig_name != "hsh_skin_white_male" &&
-                        orig_name.find("hsh_skin") == std::string::npos) {
-                        continue;
-                    }
-                    pm = st->hsh_native_mat;
-                    pm.name = orig_name;
-                }
-            }
-            item.sub_mat_names = CollectSubmeshMaterialNames(*item.parsed);
-            ApplyConceptMaterialPreUpload(*item.parsed, item.has_materials_cfg ? materials_json : nullptr, item.sub_mat_names);
-            collect_mats(item.parsed->materials);
-            auto vac = std::make_shared<VertexAnimCache>();
-            if (LoadVertexAnimCache(vac_full, *vac, &err) && vac->vertex_count == item.parsed->mesh.vertices.size()) {
-                item.vac = std::move(vac);
-                item.fps = static_cast<float>(item.manifest_doc.Number("fps", item.vac->fps));
-                item.start_frame = static_cast<float>(item.manifest_doc.Number("start_frame", item.vac->start_frame));
-                item.rt_exclude = item.manifest_doc.Bool("rt_exclude", false);
-                item.ok = true;
-                st->anim_props.push_back(std::move(item));
-            }
+        for (const auto& spec : anim_specs) {
+            if (auto item = st->ReadAnimProp(spec); item.ok) st->anim_props.push_back(std::move(item));
         }
-
-        std::vector<std::string> tex_list;
-        tex_list.reserve(tex_set.size());
-        for (const std::string& t : tex_set) {
-            if (!st->already_uploaded_tex.contains(t)) tex_list.push_back(t);
-        }
-        st->DecodeTextures(tex_list, 4);
+        st->DecodeTextures(st->TextureList(), 4);
 
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         LogInfo("concept: async end-set preload worker finished in {:.1f} ms ({} textures, {} anim props)",
@@ -6535,11 +6450,7 @@ bool ConceptLoop::StepAsyncPreload(double budget_ms) {
     if (!st->worker_joined) {
         if (st->worker.joinable()) st->worker.join();
         st->worker_joined = true;
-        if (st->open_tex_done) open_set_converted_key_ = st->open_key_prefix;
-        if (st->set_1e_tex_done) set_1e_converted_key_ = st->set_1e_key_prefix;
-        if (st->swarm_decals_tex_done) swarm_decals_converted_key_ = st->swarm_decals_key_prefix;
-        if (st->toy_tex_done) toy_set_converted_key_ = st->toy_key_prefix;
-        if (st->end_tex_done) end_set_converted_key_ = st->end_key_prefix;
+        parsed_sets_ = std::move(st->sets);
         for (auto& [k, v] : st->decoded_audio) {
             pcm_cache_[k] = std::move(v);
         }
@@ -6564,8 +6475,8 @@ bool ConceptLoop::StepAsyncPreload(double budget_ms) {
         }
         while (st->static_cursor < st->static_glbs.size()) {
             auto& g = st->static_glbs[st->static_cursor++];
-            models_.Get(g.asset_key, &g.parsed);
-            g.parsed = FmdlModel{};
+            models_.Get(g.asset_key, g.parsed.get());
+            parsed_models_[g.asset_key] = std::move(g.parsed);
             if (over_budget()) return false;
         }
         st->static_glbs.clear();
@@ -6705,6 +6616,7 @@ bool ConceptLoop::StepAsyncPreload(double budget_ms) {
 
     if (st->stage == 8) {
         LoadSceneJson(true);
+        parsed_models_.clear();
         st->stage = 9;
         CancelAsyncPreload();
         LogInfo("concept: async preload complete (main_props={}, end_props={}, preloaded_anim={})",

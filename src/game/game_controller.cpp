@@ -434,6 +434,7 @@ void GameController::RunStep(int step) {
         g.Scripts().CallStateFunction("OnPreEndingStopGame");
         g.Scripts().CallStateFunction("OnPreEndingUnLoadStage");
         concept_preload_started_ = false;
+        release_after_ending_ = true;
         SetStep(35);
         return;
     case 35:
@@ -448,7 +449,7 @@ void GameController::RunStep(int step) {
             g.ConceptBeginPreload();
             concept_preload_started_ = true;
         }
-        if (!g.ConceptStepPreload(8.0)) {
+        if (!g.ConceptStepPreload(24.0)) {
             return;
         }
         concept_preload_started_ = false;

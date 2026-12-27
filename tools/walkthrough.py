@@ -1801,6 +1801,39 @@ SCENARIOS = {
          [r"concept: started Concept Movie loop \(from_ng3_door=0\)", r"concept: loop finished \(from_ng3=0\)", r"stage: .*ending\.fpk"],
          [(r"startup:", r"game: stopped", r"the survival night's entry unlocks|game\+: finish \d+ counted")]),
     )},
+    # The concept loop entered three times in one session on a card with 3 GB free: its models and textures go when it ends, they are
+    # sized to the free video memory and the renderer's material table never fills up (surfaces without their textures).
+    "concept_reenter": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": {"PT_Save_Data0": ARCHIVE_BACKFILL_SAVE[:0x74] + (4).to_bytes(4, "little") + ARCHIVE_BACKFILL_SAVE[0x78:]},
+        "work_files": {"pt.ini": b"[progress]\ngame_finished = 1\nloops_reached = 3ffff\n"},
+        "frames": 40000,
+        "env": {"PT_TEST_VRAM_FREE_MB": "3000"},
+        "args": ["--release-locks", "--audio-offline", "--no-update-check"],
+        "route": ["concept_reenter"],
+        "expect": [
+            r"concept: 3000 MB of video memory free, textures up to 1024 px",
+            *[e for _ in range(3) for e in (
+                r"concept: async preload worker finished in [\d.]+ ms, .*\(5\d\d textures, 8 static glbs, 20 anim props, 87 audio clips\)",
+                r"concept: started Concept Movie loop \(from_ng3_door=0\) \[preloaded=1\]",
+                r"concept: stopped Concept Movie loop",
+                r"models: reset after the ending: released \d{3,} models .* and [56]\d\d textures")],
+        ],
+        "forbid": [(r"startup:", r"zzz never", r"material table full|out of video memory|concept: failed|concept: set not found")],
+    },
+    # nobody looks down through the gap at the ball: the figure behind door 2 still comes, or the hall is shut for good
+    "concept_wait": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": "concept",
+        "frames": 9000,
+        "args": ["--audio-offline"],
+        "route": ["concept_wait"],
+        "expect": [r"P1B_EVENT:ball_settled", r"P1B_EVENT:ball_calls", r"P1C_EVENT:p1c_started", r"P1C_EVENT:p1c_finished"],
+    },
     # When local Concept Movie content is absent, NG+3's final door must behave identically to stock (straight to ending.fpk).
     "concept_absent": {
         "optional": True,

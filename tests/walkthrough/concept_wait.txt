@@ -1,0 +1,16 @@
+# A player who leaves the open classroom behind hears the ball again; one who stands at the door without looking down at the ball
+# still gets past it.
+sstep 36
+swait 30
+goto 0.0 0.0 4.95 600
+swait 420
+goto 0.0 0.0 0.0 600
+sface 0.0 1.6 -3.0
+swait 900
+slog
+goto 0.35 0.0 6.00 600
+sface 1.10 1.55 6.42
+swait 240
+slog
+swait 1000
+slog

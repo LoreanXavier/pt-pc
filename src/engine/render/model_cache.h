@@ -64,6 +64,7 @@ public:
         uint64_t texture_bytes = 0;
     };
     Released ReleaseUnused();
+    void Unpin(std::string_view prefix);
     bool ReadMesh(const std::string& path, MeshData& out);
 
     uint32_t Loaded() const { return loaded_; }
