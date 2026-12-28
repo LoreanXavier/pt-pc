@@ -930,6 +930,9 @@ CommandList* DeviceImpl::BeginFrame(uint32_t slot) {
     }
     Frame& f = frames_[slot % frames_.size()];
     WaitValue(f.value);
+    if (bridge_.Removed()) {
+        DeviceLost("frame start");
+    }
     Collect();
     f.allocator->Reset();
     f.list->Reset(f.allocator.Get(), nullptr);

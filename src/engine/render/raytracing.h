@@ -57,6 +57,7 @@ public:
             if (m) Forget(*m);
         }
     }
+    virtual void ForgetBuffer(const gpu::BufferResource& buffer) { (void)buffer; }
     virtual bool Build(gpu::CommandList& cmd, uint32_t slot, std::span<const RtCaster> casters) = 0;
     virtual void SetEffects(std::span<const Vertex> vertices, std::span<const uint32_t> indices, uint8_t mask = 64u) {
         (void)vertices;

@@ -1,0 +1,42 @@
+# The concept loop picked in the loop browser three times over, from inside the loop itself, each time to the end of the head's
+# scene: every start destroys the animated meshes of the one before and makes them again.
+swait 300
+sloop 18
+swait 30
+sstep 36
+swait 30
+goto 0.0 0.0 4.95 600
+swait 420
+goto 0.0 0.0 0.0 600
+sface 0.0 1.6 -3.0
+swait 900
+goto 0.35 0.0 6.00 600
+sface 1.10 1.55 6.42
+swait 2600
+slog
+sloop 18
+swait 30
+sstep 36
+swait 30
+goto 0.0 0.0 4.95 600
+swait 420
+goto 0.0 0.0 0.0 600
+sface 0.0 1.6 -3.0
+swait 900
+goto 0.35 0.0 6.00 600
+sface 1.10 1.55 6.42
+swait 2600
+slog
+sloop 18
+swait 30
+sstep 36
+swait 30
+goto 0.0 0.0 4.95 600
+swait 420
+goto 0.0 0.0 0.0 600
+sface 0.0 1.6 -3.0
+swait 900
+goto 0.35 0.0 6.00 600
+sface 1.10 1.55 6.42
+swait 2600
+slog

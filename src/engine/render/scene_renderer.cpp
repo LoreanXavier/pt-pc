@@ -1432,6 +1432,10 @@ void SceneRenderer::DestroyBatch(std::span<GpuMesh* const> meshes) {
         if (!m) continue;
         GpuMesh& mesh = *m;
         if (auto it = dynamic_vb_rings_.find(&mesh); it != dynamic_vb_rings_.end()) {
+            if (rt_) {
+                rt_->ForgetBuffer(it->second.original_vb);
+                for (const auto& slot : it->second.slots) rt_->ForgetBuffer(slot.vb);
+            }
             gpu_->DestroyBuffer(it->second.original_vb);
             for (auto& slot : it->second.slots) {
                 gpu_->DestroyBuffer(slot.staging);

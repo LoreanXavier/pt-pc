@@ -1824,6 +1824,23 @@ SCENARIOS = {
         ],
         "forbid": [(r"startup:", r"zzz never", r"material table full|out of video memory|concept: failed|concept: set not found")],
     },
+    # Every frame is drawn and ray traced, on the staged path of a DirectX 12 card without a GPU upload heap too (1.1.6 lost the
+    # device there in the first frames), and the loop starts three times over (it lost the device at the head on a later start).
+    **{f"concept_reenter_head_{name}": {
+        "optional": True,
+        "gameplus": True,
+        "start_floor": None,
+        "save": True,
+        "save_files": {"PT_Save_Data0": ARCHIVE_BACKFILL_SAVE[:0x74] + (4).to_bytes(4, "little") + ARCHIVE_BACKFILL_SAVE[0x78:]},
+        "work_files": {"pt.ini": b"[progress]\ngame_finished = 1\nloops_reached = 3ffff\n"},
+        "frames": 28000,
+        "env": env,
+        "args": ["--release-locks", "--audio-offline", "--no-update-check", "--no-mods", "--render-all", "--backend", "d3d12"],
+        "route": ["concept_reenter_head"],
+        "expect": [e for _ in range(3) for e in (
+            r"concept: started Concept Movie loop \(from_ng3_door=0\)", r"P1C_EVENT:fig1c_loaded", r"P1C_EVENT:p1c_finished")],
+        "forbid": [(r"startup:", r"zzz never", r"device lost|graphics device was lost|concept: failed")],
+    } for name, env in (("staged", {"PT_D3D12_GPU_UPLOAD": "0"}), ("heap", {}))},
     # nobody looks down through the gap at the ball: the figure behind door 2 still comes, or the hall is shut for good
     "concept_wait": {
         "optional": True,

@@ -61,6 +61,7 @@ public:
     bool Init(gpu::Device& device, gpu::BindingLayoutHandle textures_layout, gpu::BindingLayoutHandle frame_layout) override;
     void Shutdown() override;
     void Forget(const GpuMesh& mesh) override;
+    void ForgetBuffer(const gpu::BufferResource& buffer) override { Unregister(buffer); }
     bool Build(gpu::CommandList& cmd, uint32_t slot, std::span<const RtCaster> casters) override;
     void SetEffects(std::span<const Vertex> vertices, std::span<const uint32_t> indices, uint8_t mask = 64u) override;
     bool Valid(uint32_t slot) const override { return slots_[slot].valid; }
@@ -295,6 +296,14 @@ uint32_t D3D12RayTracing::RawIndex(const gpu::BufferResource& buffer) {
 
 void D3D12RayTracing::Unregister(const gpu::BufferResource& buffer) {
     const BufferRecord* rec = Rec<BufferRecord>(buffer.buffer);
+    if (!rec) {
+        return;
+    }
+    for (Slot& slot : slots_) {
+        if (SetRecord* set = Rec<SetRecord>(slot.set)) {
+            std::erase_if(set->uploads, [&](const auto& entry) { return entry.second == rec; });
+        }
+    }
     auto it = raw_index_.find(rec);
     if (it == raw_index_.end()) {
         return;
