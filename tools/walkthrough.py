@@ -1840,7 +1840,7 @@ SCENARIOS = {
         "expect": [e for _ in range(3) for e in (
             r"concept: started Concept Movie loop \(from_ng3_door=0\)", r"P1C_EVENT:fig1c_loaded", r"P1C_EVENT:p1c_finished")],
         "forbid": [(r"startup:", r"zzz never", r"device lost|graphics device was lost|concept: failed")],
-    } for name, env in (("staged", {"PT_D3D12_GPU_UPLOAD": "0"}), ("heap", {}))},
+    } for name, env in (("staged", {"PT_D3D12_GPU_UPLOAD": "0", "PT_CONCEPT_RT": "full"}), ("heap", {"PT_CONCEPT_RT": "full"}))},
     # nobody looks down through the gap at the ball: the figure behind door 2 still comes, or the hall is shut for good
     "concept_wait": {
         "optional": True,

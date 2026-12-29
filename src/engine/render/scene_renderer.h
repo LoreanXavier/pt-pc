@@ -111,6 +111,7 @@ struct DrawItem {
     bool character_shadow = false;
     bool rt_exclude = false;
     bool handy_shadowless = false;
+    bool low_shadowless = false;
     bool view_attached = false;
     bool turns_with_view = false;
     bool original_look = false;
@@ -625,6 +626,7 @@ private:
     uint32_t shown_shadow_limit_ = 3;
     gpu::PipelineHandle vfx_composite_;
     gpu::PipelineHandle vfx_depth_down_;
+    gpu::PipelineHandle concept_air_;
     gpu::PipelineHandle up_motion_;
     gpu::PipelineHandle up_object_motion_;
     gpu::PipelineHandle up_reactive_;

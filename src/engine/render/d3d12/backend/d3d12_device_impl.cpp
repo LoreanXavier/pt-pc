@@ -315,6 +315,8 @@ bool DeviceImpl::Init(std::string& error) {
     std::memcpy(info_.luid, &adapter.AdapterLuid, sizeof(info_.luid));
     info_.luid_valid = true;
     info_.dedicated_video_memory = adapter.DedicatedVideoMemory;
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
+    info_.integrated = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))) && architecture.UMA;
     info_.ray_query = options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
     info_.depth_bounds = options2.DepthBoundsTestSupported != FALSE;
     info_.dynamic_depth_bias = has16 && options16.DynamicDepthBiasSupported;

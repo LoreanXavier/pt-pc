@@ -279,6 +279,7 @@ struct DeviceInfo {
     uint8_t luid[8] = {};
     bool luid_valid = false;
     uint64_t dedicated_video_memory = 0;
+    bool integrated = false;
     bool ray_query = false;
     bool depth_bounds = false;
     bool dynamic_depth_bias = false;

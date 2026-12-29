@@ -516,6 +516,8 @@ bool SceneRenderer::CreatePipelines() {
     post.colors = {kHdrFormat};
     post.fragment = "vfx_composite.frag";
     vfx_composite_ = gpu_->CreateGraphicsPipeline(post);
+    post.fragment = "concept_air.frag";
+    concept_air_ = gpu_->CreateGraphicsPipeline(post);
     post.fragment = "vfx_depth_down.frag";
     post.colors = {kNearFarDepthFormat};
     post.depth = kDepthFormat;
@@ -528,7 +530,7 @@ bool SceneRenderer::CreatePipelines() {
                               reflect_colour_, kawase_, bloom_add_, kawase_sum_, gaussian_, tonemap_, fxaa_, dof_ratio_, dof_down_, dof_blur_, dof_blend_,
                               dof_layers_, dof_gather_, dof_merge_, mb_velocity_,
                               mb_tile_pipeline_, mb_bake_pipeline_, mb_mcguire_, mb_composite_, mb_decode_, velocity_pipeline_, fsblur_, banding_, concept_soft_, screen_fx_, vhs_filter_,
-                              debug_, occlusion_, occlusion_blur_, reflect_make_, reflect_blend_, vfx_composite_, vfx_depth_down_, mirror_temporal_pipeline_,
+                              debug_, occlusion_, occlusion_blur_, reflect_make_, reflect_blend_, vfx_composite_, vfx_depth_down_, concept_air_, mirror_temporal_pipeline_,
                               reflect_layer_pipeline_, reflect_temporal_pipeline_, subliminal_string_, backdrop_, date_resolve_, date_resolve_out_};
     for (gpu::PipelineHandle p : all) {
         if (!p) {
@@ -565,7 +567,7 @@ void SceneRenderer::DestroyPipelines() {
                          &reflect_colour_, &kawase_, &bloom_add_, &kawase_sum_, &gaussian_, &tonemap_, &fxaa_, &dof_ratio_, &dof_down_, &dof_blur_, &dof_blend_,
                          &dof_layers_, &dof_gather_, &dof_merge_,
                          &mb_velocity_, &mb_tile_pipeline_, &mb_bake_pipeline_, &mb_mcguire_, &mb_composite_, &mb_decode_, &velocity_pipeline_, &fsblur_,
-                         &banding_, &concept_soft_, &screen_fx_, &vhs_filter_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_,
+                         &banding_, &concept_soft_, &screen_fx_, &vhs_filter_, &debug_, &occlusion_, &occlusion_blur_, &reflect_make_, &reflect_blend_, &vfx_composite_, &vfx_depth_down_, &concept_air_,
                          &mirror_temporal_pipeline_, &reflect_layer_pipeline_, &reflect_temporal_pipeline_, &subliminal_string_, &backdrop_,
                          &date_resolve_, &date_resolve_out_};
     for (gpu::PipelineHandle* p : all) {

@@ -6136,7 +6136,9 @@ uint32_t ConceptLoop::TextureLimit() const {
     if (budget <= 0.0) return 0;
     double free_mb = (budget - used) / 1048576.0;
     if (const char* test = std::getenv("PT_TEST_VRAM_FREE_MB")) free_mb = std::atof(test);
-    const uint32_t limit = free_mb >= 4700.0 ? 0u : free_mb >= 3700.0 ? 2048u : free_mb >= 2200.0 ? 1024u : 512u;
+    uint32_t limit = free_mb >= 4700.0 ? 0u : free_mb >= 3700.0 ? 2048u : free_mb >= 2200.0 ? 1024u : 512u;
+    const bool integrated = models_.Scene().Gpu().Info().integrated || std::getenv("PT_TEST_INTEGRATED") != nullptr;
+    if ((limit == 0 || limit > 1024) && (integrated || models_.Scene().graphics.texture_detail == 0)) limit = 1024;
     LogInfo("concept: {:.0f} MB of video memory free, {}", free_mb, limit ? std::format("textures up to {} px", limit) : std::string("textures in full size"));
     return limit;
 }

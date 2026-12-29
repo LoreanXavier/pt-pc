@@ -322,6 +322,7 @@ void ConceptSwarm::CollectDraws(std::vector<DrawItem>& out) const {
         item.transform = a.world;
         item.tint = glm::vec4(tint_ * a.tint, 1.0f);
         item.source = a.source;
+        item.low_shadowless = true;
         out.push_back(item);
     }
 }

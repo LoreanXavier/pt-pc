@@ -535,7 +535,7 @@ void SceneRenderer::PrepareFrame(const Camera& camera, const std::vector<DrawIte
             d.hidden_views = item.hidden_views;
             d.rt_exclude = item.rt_exclude;
             d.handy_shadowless = item.handy_shadowless;
-            d.view_shadowless = item.view_attached && item.handy_shadowless;
+            d.view_shadowless = (item.view_attached && item.handy_shadowless) || (item.low_shadowless && graphics.shadow_quality <= 1);
             draws_.push_back(d);
         }
     }
@@ -1233,7 +1233,8 @@ void SceneRenderer::SetTppFog(const TppAtmosphereSettings& tpp) {
     }
     const auto& puffs = lighting_->screen.concept_puffs;
     const size_t puff_count = lighting_->screen.concept_mode ? std::min<size_t>(puffs.size() / 2, gpu::kMaxConceptPuffs) : 0;
-    frame_->concept_puff[0] = glm::vec4(static_cast<float>(puff_count), lighting_->screen.concept_puff_phase, 0.0f, 0.0f);
+    frame_->concept_puff[0] = glm::vec4(static_cast<float>(puff_count), lighting_->screen.concept_puff_phase,
+                                        graphics.shadow_quality <= 1 ? 1.0f : 0.0f, 0.0f);
     std::copy_n(puffs.begin(), puff_count * 2, frame_->concept_puff + 1);
     frame_->fog[7] = glm::vec4(tpp.light_dir, 0.0f);
 }
@@ -2670,6 +2671,20 @@ void SceneRenderer::RecordView(gpu::CommandList& cmd, const ViewSetup& view, Ren
         }
         Stamp(cmd, 24);
     }
+    static const bool air_full = std::getenv("PT_CONCEPT_AIR_FULL") != nullptr;
+    const bool air = main_view && !air_full && lighting_->screen.concept_mode && particles_near_.Valid() &&
+                     (frame_->fog[4].x > 1.0e-5f || frame_->concept_vol[0].w > 1.0e-5f || frame_->concept_puff[0].x > 0.5f);
+    if (air) {
+        cmd.BeginLabel("concept air");
+        cmd.UseTargets({{&depth_, gpu::Layout::DepthReadOnly}, {&particles_near_, gpu::Layout::ColorAttachment}});
+        cmd.BeginPass(particles_near_.Extent(), {{&particles_near_, false, {}}});
+        gpu::PassPush air_push;
+        air_push.ids.x = view.index;
+        Fullscreen(cmd, concept_air_, air_push);
+        cmd.EndPass();
+        cmd.UseTargets({{&particles_near_, gpu::Layout::ShaderReadOnly}});
+        cmd.EndLabel();
+    }
     cmd.BeginLabel(main_view ? "compose and forward" : "mirror compose and forward");
     cmd.UseTargets({{&output, gpu::Layout::ColorAttachment},
                      {&albedo_, gpu::Layout::ShaderReadOnly},
@@ -2679,7 +2694,7 @@ void SceneRenderer::RecordView(gpu::CommandList& cmd, const ViewSetup& view, Ren
     }
     cmd.BeginPass(ViewArea(view), {{&output, false, {}}}, &depth_, true, false);
     gpu::PassPush push;
-    push.ids = glm::uvec4(view.index, occlusion ? 1u : 0u, 0, 0);
+    push.ids = glm::uvec4(view.index, occlusion ? 1u : 0u, 0, air ? 1u : 0u);
     const TppAtmosphereSettings& tpp = lighting_->tpp;
     if (tpp.enabled && toggles.tpp_atmosphere) {
         push.ids.z = 1u;
@@ -2917,17 +2932,20 @@ void SceneRenderer::Render(const Camera& camera, const std::vector<DrawItem>& it
             }
         }
     } concept_mode_guard{*this, raytracing, graphics, false};
-    static const bool concept_rt_off = [] {
+    static const std::string_view concept_rt = [] {
         const char* v = std::getenv("PT_CONCEPT_RT");
-        return v && std::string_view(v) == "0";
+        return std::string_view(v ? v : "");
     }();
+    static const bool concept_rt_off = concept_rt == "0";
+    static const bool concept_rt_full = concept_rt == "full";
     if (lighting.valid && lighting.screen.concept_mode && !date_resolve_on_ && vr_eye_ < 0) {
         concept_mode_guard.on = true;
         graphics.deband = true;
         graphics.film_grain_type = 1;
         graphics.anisotropy = std::max(graphics.anisotropy, 8);
-        const bool rt_allowed = rt_ != nullptr && !concept_rt_off && graphics.shadow_quality >= 2;
-        if (rt_allowed) {
+        if (rt_ == nullptr || concept_rt_off) {
+            raytracing = RayTracingSettings{};
+        } else if (raytracing.path_traced || concept_rt_full) {
             raytracing.shadows = true;
             raytracing.soft_shadows = true;
             raytracing.full = true;
@@ -2936,8 +2954,6 @@ void SceneRenderer::Render(const Camera& camera, const std::vector<DrawItem>& it
             raytracing.glossy_reflections = raytracing.glossy_reflections && graphics.reflections;
             raytracing.path_traced = false;
             graphics.ray_quality = 3;
-        } else {
-            raytracing = RayTracingSettings{};
         }
     }
     if (std::chrono::steady_clock::now() < targets_retry_at_) return;
