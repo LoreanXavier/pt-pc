@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -14,6 +15,7 @@
 #include "game/ui/archive_view.h"
 #include "game/ui/armory_view.h"
 #include "game/ui/dialog_view.h"
+#include "game/ui/forest_sound.h"
 #include "game/ui/night_hub_view.h"
 #include "game/ui/pc_settings_page.h"
 #include "game/ui/uia_player.h"
@@ -23,6 +25,7 @@
 namespace pt::game {
 
 class Game;
+class ForestView;
 
 struct MenuInput {
     bool subtitle_up = false;
@@ -48,6 +51,8 @@ struct MenuInput {
     bool survival_promo = false;
     uint32_t held_dirs = 0;
     uint32_t music = 0;
+    uint32_t digits = 0;
+    bool forest_hold = false;
     bool pointer_valid = false;
     glm::vec2 pointer{0.0f};
     bool click = false;
@@ -76,6 +81,7 @@ public:
     void Show(Game& game, bool first_boot, Page page = Page::Original);
     void Close();
     void SetPcSource(PcSettingsSource* source) { pc_source_ = source; }
+    void SetForest(ForestView* forest, uint32_t seed);
     bool OpenSurvivalNightFromDeath() { return pc_source_ && pc_source_->OpenSurvivalNightFromDeath(); }
     Page CurrentPage() const { return page_; }
     const PcSettingsPage& PcPage() const { return pc_; }
@@ -116,6 +122,9 @@ private:
     void DrawScreen(ui::UiBatch& batch, const UiCanvas& canvas);
     void DrawBrain(ui::UiBatch& batch, const UiCanvas& canvas, glm::vec2 center, float height);
     void SwitchPage(Game& game, Page page);
+    void RollForest(Game& game);
+    void UpdateForest(Game& game, const MenuInput& input, float dt);
+    float PageAlpha() const;
     void UpdateOriginal(Game& game, const MenuInput& input, float dt);
     void OriginalClick(Game& game, glm::vec2 units, MenuInput& input);
     float TrackAlpha(std::string_view animation, float frame) const;
@@ -231,6 +240,17 @@ private:
     ArmoryView armory_view_;
     NightHubView night_hub_view_;
     bool see_through_ = false;
+    enum class ForestWant { None, Typed, Chance };
+    ForestView* forest_ = nullptr;
+    ForestSound forest_sound_;
+    ForestWant forest_want_ = ForestWant::None;
+    bool forest_started_ = false;
+    float forest_light_ = 0.0f;
+    float forest_left_ = 0.0f;
+    uint32_t forest_typed_ = 0;
+    float forest_typed_age_ = 0.0f;
+    float forest_held_ = 0.0f;
+    std::mt19937 forest_dice_;
     void DrawCrosshairPreview(ui::UiBatch& batch, const UiCanvas& canvas, const CrosshairStyle& style);
     float preview_clock_ = 0.0f;
 };

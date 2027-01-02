@@ -125,6 +125,7 @@ bool LoadAppSettings(const std::filesystem::path& path, AppSettings& out) {
     Read(v, "display.d3d12_interrupted", out.display.d3d12_interrupted);
     Read(v, "display.d3d12_auto_fallback", out.display.d3d12_auto_fallback);
     Read(v, "display.vulkan_implicit_layers", out.display.vulkan_implicit_layers);
+    Read(v, "display.small_memory_checked", out.display.small_memory_checked);
     Read(v, "input.mouse_sensitivity", out.input.mouse_sensitivity);
     Read(v, "input.gamepad_sensitivity", out.input.gamepad_sensitivity);
     Read(v, "input.gamepad_dead_zone", out.input.gamepad_dead_zone);
@@ -428,7 +429,9 @@ bool SaveAppSettings(const std::filesystem::path& path, const AppSettings& s) {
          << "d3d12_auto_fallback = " << (s.display.d3d12_auto_fallback ? 1 : 0) << "\n"
          << "; 0 keeps the implicit Vulkan layers of other programs (overlays, recorders) out of the game; the game sets 0 when a start\n"
          << "; died inside the Vulkan loader and the next one worked without them; 1 loads them\n"
-         << "vulkan_implicit_layers = " << s.display.vulkan_implicit_layers << "\n\n"
+         << "vulkan_implicit_layers = " << s.display.vulkan_implicit_layers << "\n"
+         << "; 1: a GPU with less than 2.2 GB for the game had its graphics preset looked at once (Low in place of untouched settings)\n"
+         << "small_memory_checked = " << s.display.small_memory_checked << "\n\n"
          << "[input]\n"
          << "mouse_sensitivity = " << s.input.mouse_sensitivity << "\n"
          << "; gamepad turn speed after the original stick response, 1 keeps the original\n"

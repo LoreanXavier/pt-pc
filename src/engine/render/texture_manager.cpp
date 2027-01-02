@@ -416,10 +416,11 @@ uint32_t TextureManager::Create(const std::string& name, gpu::Format format, std
     gpu::ImageResource image;
     uint32_t mip_count = static_cast<uint32_t>(mips.size()) / layers;
     uint32_t dropped = 0;
-    if (memory_short_ && layers == 1 && mip_count > 1 && std::max(mips[0].width, mips[0].height) > 512) {
+    const bool large = layers == 1 && mip_count > 1 && std::max(mips[0].width, mips[0].height) > 512;
+    if (large && (memory_short_ || (reduced_ && name.find("/ui/") == std::string::npos))) {
         mips = mips.subspan(1);
         --mip_count;
-        ++dropped;
+        if (memory_short_) ++dropped;
     }
     const auto create_image = [&] {
         gpu::ImageDesc desc;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <iterator>
 #include <string>
@@ -13,6 +14,7 @@
 #include "engine/ui/text_layout.h"
 #include "engine/ui/uilb.h"
 #include "game/game.h"
+#include "game/ui/forest_view.h"
 #include "game/ui/prompt_hint.h"
 #include "game/ui/ui_icons.h"
 
@@ -117,6 +119,8 @@ MenuInput MapMenuInput(const InputState& input, uint32_t previous_held, uint32_t
     out.right_click = input.right_click;
     out.wheel = input.wheel;
     out.music = input.music_pressed;
+    out.digits = input.typed_digits;
+    out.forest_hold = (input.raw_held & kRawL2) != 0;
     out.right_stick = input.right_stick;
     out.armory_tab = (input.menu_keys_pressed & kMenuKeyArmoryTab) != 0 || (input.raw_pressed & (kRawL2 | kRawR2)) != 0;
     out.armory_replay = (input.menu_keys_pressed & kMenuKeyArmoryReplay) != 0 || (input.raw_pressed & kRawSquare) != 0;
@@ -375,10 +379,11 @@ void OptionsMenu::ApplyPages() {
     for (const uint16_t id : {uint16_t{2}, uint16_t{37}, uint16_t{155}, uint16_t{158}}) {
         if (see_through) {
             view_.State(id).color_scale.a = 0.0f;
-        } else if (see_through_) {
-            view_.State(id).color_scale.a = 1.0f;
+        } else {
+            view_.State(id).color_scale.a = 1.0f - forest_light_;
         }
     }
+    view_.State(kGaugeGroup).color_scale.a = std::clamp(1.0f - 2.0f * forest_light_, 0.0f, 1.0f);
     see_through_ = see_through;
     view_.State(pc_.Root()).color_scale.a = pc;
     view_.State(entry_group_).visible = pc_source_ != nullptr;
@@ -655,8 +660,87 @@ void OptionsMenu::Show(Game& game, bool first_boot, Page page) {
     view_.ClearAnimation();
     players_.Apply(view_);
     ApplySubtitleSelection();
+    RollForest(game);
     LogInfo("ui: option menu opened ({}{}), selector {}, brightness {}", first_boot ? "first boot" : "pause",
             page_ == Page::Pc ? ", PC settings" : "", selector_, brightness_);
+}
+
+void OptionsMenu::SetForest(ForestView* forest, uint32_t seed) {
+    forest_ = forest;
+    forest_dice_.seed(seed ? seed : std::random_device{}());
+}
+
+void OptionsMenu::RollForest(Game& game) {
+    constexpr uint32_t kOneIn = 250;
+    forest_typed_ = 0;
+    forest_held_ = 0.0f;
+    if (!forest_ || !game.GamePlusSetting() || first_boot_ || page_ != Page::Original || forest_want_ != ForestWant::None) return;
+    const uint32_t roll = forest_dice_() % kOneIn + 1;
+    if (std::getenv("PT_FOREST_LOG")) LogInfo("forest: rolled {} of {}{}", roll, kOneIn, roll == kOneIn ? ", it comes" : "");
+    if (roll != kOneIn) return;
+    forest_want_ = ForestWant::Chance;
+    forest_left_ = ForestView::kRound;
+    forest_->Load(ForestView::Scene::Menu);
+    forest_sound_.Prepare(game);
+}
+
+void OptionsMenu::UpdateForest(Game& game, const MenuInput& input, float dt) {
+    if (!forest_) return;
+    const bool page = page_ == Page::Original && next_page_ == Page::Original;
+    forest_typed_age_ += dt;
+    if (forest_typed_age_ > 4.0f) forest_typed_ = 0;
+    if (input.digits) {
+        forest_typed_ = AppendDigits(forest_typed_, input.digits);
+        forest_typed_age_ = 0.0f;
+    }
+    const float held = forest_held_;
+    forest_held_ = input.forest_hold ? held + dt : 0.0f;
+    const bool asked = (forest_typed_ & 0xFFFFu) == 0x8891u || (held < 2.0f && forest_held_ >= 2.0f);
+    if (asked) forest_typed_ = 0;
+    if (asked && page && game.GamePlusSetting() && (state_ == State::Active || state_ == State::SetIn)) {
+        if (forest_want_ == ForestWant::Typed) {
+            LogInfo("forest: sent away");
+            forest_want_ = ForestWant::None;
+        } else {
+            LogInfo("forest: called");
+            forest_want_ = ForestWant::Typed;
+            forest_->Load(ForestView::Scene::Menu);
+            forest_sound_.Prepare(game);
+        }
+        if (game.Audio()) game.Audio()->PostEvent(kChangeSound, nullptr);
+    }
+    if (forest_want_ != ForestWant::None && forest_->Failed()) forest_want_ = ForestWant::None;
+    if (forest_want_ != ForestWant::None && forest_->Ready() && !forest_started_) {
+        forest_started_ = true;
+        forest_->StartGhost(forest_dice_());
+    }
+    if (forest_want_ == ForestWant::Chance && forest_started_ && page) {
+        forest_left_ -= dt;
+        if (forest_left_ <= 0.0f) {
+            LogInfo("forest: its round is over");
+            forest_want_ = ForestWant::None;
+        }
+    }
+    const bool zoom = zoom_started_ || Playing("UI_sys_opt_zoom_in") || Playing("UI_sys_opt_zoom_out");
+    const bool up = forest_want_ != ForestWant::None && forest_started_ && page && !zoom;
+    const float seconds = up ? 2.5f : !page || zoom ? 0.35f : 3.0f;
+    forest_light_ = std::clamp(forest_light_ + (up ? dt : -dt) / seconds, 0.0f, 1.0f);
+    if (forest_started_) {
+        forest_sound_.Update(game, state_ == State::SetOut ? 0.0f : forest_light_, forest_->Gust());
+        float pan = 0.0f;
+        if (const int place = forest_->TakeCall(pan); place >= 0 && up) forest_sound_.Ghost(place, pan);
+    }
+    if (forest_want_ == ForestWant::None && forest_light_ <= 0.0f) {
+        if (forest_started_) forest_sound_.Stop(game, 0.1f);
+        forest_started_ = false;
+    }
+}
+
+float OptionsMenu::PageAlpha() const {
+    if (state_ != State::SetOut) return ShownAlpha();
+    const Animation* out = Find("UI_sys_opt_setout");
+    const float frame = out ? players_.PlayingFrame(out->main) : -1.0f;
+    return frame >= 0.0f ? TrackAlpha("UI_sys_opt_setout", frame) : 0.0f;
 }
 
 void OptionsMenu::CancelPhotoZoom() {
@@ -695,9 +779,8 @@ void OptionsMenu::Update(Game& game, const MenuInput& raw_input, float dt) {
         const float step = dt / 0.25f;
         pillar_alpha_ = target > pillar_alpha_ ? std::min(target, pillar_alpha_ + step) : std::max(target, pillar_alpha_ - step);
     }
-    if (state_ == State::Closed) {
-        return;
-    }
+    if (state_ == State::Closed) return;
+    UpdateForest(game, raw_input, dt);
     MenuInput input = raw_input;
     clock_ += dt;
     while (clock_ + 1e-4f >= kGameFrame) {
@@ -844,6 +927,13 @@ void OptionsMenu::Update(Game& game, const MenuInput& raw_input, float dt) {
         Commit(game);
         state_ = State::Closed;
         just_closed_ = true;
+        if (forest_want_ != ForestWant::None || forest_started_) {
+            forest_->Release();
+            forest_sound_.Stop(game, 0.3f);
+            forest_want_ = ForestWant::None;
+            forest_started_ = false;
+            forest_light_ = 0.0f;
+        }
         LogInfo("ui: option menu closed: subtitles {} language {} invert x {} y {} brightness {}", game.Options().subtitles,
                 game.Options().subtitle_language, game.Options().invert_x, game.Options().invert_y, game.Options().brightness);
     }
@@ -990,6 +1080,7 @@ void OptionsMenu::UpdateOriginal(Game& game, const MenuInput& raw_input, float d
         game.Options().invert_x = horizontal_;
         Play(horizontal_ ? "UI_sys_opt_camera_b_sel_2" : "UI_sys_opt_camera_b_sel_1");
     }
+    if (forest_light_ > 0.0f) input.brightness_down = input.brightness_up = false;
     if (input.brightness_down && brightness_ > 0) {
         cursor();
         game.Options().brightness = --brightness_;
@@ -1148,6 +1239,7 @@ void OptionsMenu::OriginalClick(Game& game, glm::vec2 units, MenuInput& input) {
         }
         return;
     }
+    if (forest_light_ > 0.0f) return;
     const glm::vec2 gauge = view_.WorldPosition(kGaugeGroup) + glm::vec2(5.0f, -14.0f);
     if (std::abs(units.x - gauge.x) <= 20.0f && std::abs(units.y - gauge.y) <= 1.5f) {
         const int target = std::clamp(static_cast<int>(std::lround((units.x - (gauge.x - 19.2f)) / 38.4f * 10.0f)), 0, 10);
@@ -1498,12 +1590,15 @@ void OptionsMenu::Draw(ui::UiBatch& batch, const UiCanvas& canvas) {
         night_hub_view_.Draw(batch, canvas, *assets_, *pc_source_, prompt_style_, text_language_);
         return;
     }
+    if (forest_light_ > 0.0f && !see_through_) {
+        forest_->DrawMenu(batch, canvas, forest_light_, PageAlpha());
+    }
     if (pillar_alpha_ > 0.0f && !see_through_) {
         const float left = canvas.origin.x;
         const float right = canvas.origin.x + UiCanvas::kWidth * canvas.scale;
         const float width = static_cast<float>(batch.Extent().width);
         const float height = static_cast<float>(batch.Extent().height);
-        const glm::vec4 black(0.0f, 0.0f, 0.0f, pillar_alpha_);
+        const glm::vec4 black(0.0f, 0.0f, 0.0f, pillar_alpha_ * (1.0f - forest_light_));
         const auto plain = ui::UiDrawParams::Plain(TextureManager::kWhite);
         if (left > 0.5f) batch.Quad(glm::vec2(0.0f), glm::vec2(left, height), glm::vec2(0.0f), glm::vec2(1.0f), black, plain, ui::UiShade::Solid, ui::UiBlend::Alpha);
         if (width - right > 0.5f) batch.Quad(glm::vec2(right, 0.0f), glm::vec2(width, height), glm::vec2(0.0f), glm::vec2(1.0f), black, plain, ui::UiShade::Solid, ui::UiBlend::Alpha);

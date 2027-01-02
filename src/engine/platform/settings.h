@@ -43,6 +43,7 @@ struct AppSettings {
         int d3d12_interrupted = 0;
         bool d3d12_auto_fallback = false;
         int vulkan_implicit_layers = 1;
+        bool small_memory_checked = false;
     } display;
     struct Input {
         float mouse_sensitivity = 1.0f;

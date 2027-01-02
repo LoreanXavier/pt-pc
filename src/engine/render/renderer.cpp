@@ -1334,7 +1334,9 @@ bool WriteScreenshot(const std::filesystem::path& path, const uint8_t* pixels, V
             dst[3] = 255;
         }
     }
-    const int ok = stbi_write_png(pt::os::PathToUtf8(path).c_str(), static_cast<int>(width), static_cast<int>(height), 4, cropped.data(), static_cast<int>(width * 4));
+    const int ok = path.extension() == ".jpg"
+                       ? stbi_write_jpg(pt::os::PathToUtf8(path).c_str(), static_cast<int>(width), static_cast<int>(height), 4, cropped.data(), 95)
+                       : stbi_write_png(pt::os::PathToUtf8(path).c_str(), static_cast<int>(width), static_cast<int>(height), 4, cropped.data(), static_cast<int>(width * 4));
     if (hdr_copy && !nits_dump.empty() && ok) {
         std::filesystem::path hdr_path = path;
         hdr_path.replace_filename(hdr_path.stem().native() + std::filesystem::path("_HDR").native() + hdr_path.extension().native());

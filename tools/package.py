@@ -413,6 +413,8 @@ def main():
         shutil.copytree(build / "survival", root / "survival")
     # the concept film's loop, from its source folder: the build folder may still hold files the loop no longer has
     copy_concept(REPO / "assets" / "concept", root / "concept")
+    # the title picture's forest (src/game/ui/forest_view.h)
+    shutil.copytree(REPO / "assets" / "forest", root / "forest")
     # the port's data pack (src/engine/fs/data_pack.h, built by the build from assets/); its loose source folder never ships,
     # and a copy older builds left in the build folder stays out
     if not (build / DATA_PACK).is_file():

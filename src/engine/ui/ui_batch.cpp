@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 #include "engine/core/log.h"
 #include "engine/render/renderer.h"
@@ -182,7 +183,11 @@ void UiBatch::Begin(gpu::Extent2D extent) {
 }
 
 void UiBatch::Draw(std::span<const UiVertex> triangles, const UiDrawParams& params, UiShade shade, UiBlend blend) {
-    if (triangles.empty() || draws_.size() >= kMaxDraws || vertices_.size() + triangles.size() > kMaxVertices) {
+    if (triangles.empty()) return;
+    if (draws_.size() >= kMaxDraws || vertices_.size() + triangles.size() > kMaxVertices) {
+        if (!std::exchange(full_logged_, true)) {
+            LogWarn("ui: a frame has more than {} draws or {} vertices, the rest is left out", kMaxDraws, kMaxVertices);
+        }
         return;
     }
     UiDrawParams stored = params;

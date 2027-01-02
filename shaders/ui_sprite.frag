@@ -119,6 +119,48 @@ vec4 ShadeString(UiDraw d) {
     return vec4(encoded, clamp(d.extra.w * t.a * in_color.a, 0.0, 1.0));
 }
 
+float FilmPoint(ivec2 p, uint frame) {
+    uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u ^ frame * 2798796415u;
+    n = (n ^ (n >> 15)) * 2246822519u;
+    n = (n ^ (n >> 13)) * 3266489917u;
+    n ^= n >> 16;
+    return (float(n & 0xFFFFu) + float(n >> 16)) / 65535.0 - 1.0;
+}
+
+float Film(UiDraw d, uint more) {
+    vec2 p = (gl_FragCoord.xy - d.extra2.xy) * d.extra.z + 64.0;
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    uint frame = uint(d.extra.y) * 4u + more;
+    float v = mix(mix(FilmPoint(i, frame), FilmPoint(i + ivec2(1, 0), frame), f.x),
+                  mix(FilmPoint(i + ivec2(0, 1), frame), FilmPoint(i + ivec2(1, 1), frame), f.x), f.y);
+    return v * 2.45 * 1.4;
+}
+
+vec4 ShadeForest(UiDraw d) {
+    vec4 t = Sample(d.textures.x, in_uv);
+    vec3 rgb = (t.rgb + in_color.a * vec3(0.8, 0.95, 1.0)) * in_color.rgb;
+    if (d.extra.x > 0.0) rgb += Film(d, 0u) * d.extra.x;
+    return vec4(clamp(rgb, 0.0, 1.0), t.a * d.extra.w);
+}
+
+vec4 ShadeForestGhost(UiDraw d) {
+    vec3 g = mix(Sample(d.textures.x, in_uv).rgb, Sample(d.textures.x, in_uv + d.m[0].xy).rgb, d.m[0].z);
+    vec4 place = Sample(d.textures.y, in_color.xy);
+    float q = clamp(d.m[1].x + d.m[1].y * in_color.y, 0.0, 1.0);
+    float tone = g.r * 1.25;
+    float hair = 0.158 + 0.015 * (1.0 - q);
+    float t = clamp(pow(max(tone - hair, 0.0) / (d.m[0].w * (0.80 + 0.26 * q) - hair), 0.8), 0.0, 1.0);
+    vec3 cloth = mix(vec3(0.84, 0.98, 0.97), vec3(0.90, 0.98, 1.10), q);
+    vec3 rgb = tone * mix(vec3(0.88, 1.0, 1.08), cloth, t) * mix(d.m[1].w, d.m[1].z, t);
+    rgb = mix(rgb, place.rgb, g.b * 0.62 * 0.95 + 0.05);
+    vec3 speck = vec3(Film(d, 1u), Film(d, 2u), Film(d, 3u));
+    rgb += (speck.x * d.extra.x + speck * d.extra.x * 0.53) * (1.0 - 0.35 * t);
+    rgb *= in_color.z * vec3(0.86, 0.98, 1.05);
+    vec2 inside = step(vec2(0.0), in_color.xy) * step(in_color.xy, vec2(1.0));
+    return vec4(clamp(rgb, 0.0, 1.0), g.g * place.a * smoothstep(0.0, 0.05, q) * inside.x * inside.y * in_color.a);
+}
+
 void main() {
     UiDraw d = draws[in_draw];
     uint mode = uint(d.screen.w + 0.5);
@@ -132,6 +174,10 @@ void main() {
         out_color = in_color;
     } else if (mode == 5u) {
         out_color = ShadeBorder(d);
+    } else if (mode == 6u) {
+        out_color = ShadeForest(d);
+    } else if (mode == 7u) {
+        out_color = ShadeForestGhost(d);
     } else {
         out_color = ShadeMaterial(d);
     }

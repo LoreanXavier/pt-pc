@@ -14,6 +14,7 @@
 #include <sl_security.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -70,13 +71,24 @@ bool g_verbose = false;
 void* g_d3d12_device = nullptr;
 uint8_t g_d3d12_luid[8]{};
 
+sl::Result Settled(sl::Result r) {
+    static const bool test = std::getenv("PT_TEST_SL_OUT_OF_VRAM") != nullptr;
+    if (test && r == sl::Result::eOk) r = sl::Result::eWarnOutOfVRAM;
+    if (r != sl::Result::eWarnOutOfVRAM) return r;
+    static std::atomic<bool> logged = false;
+    if (!logged.exchange(true)) {
+        pt::LogWarn("streamline: over the video memory budget: DLSS goes on, lower graphics settings or texture detail make room");
+    }
+    return sl::Result::eOk;
+}
+
 template<class Fn, class... Args>
 sl::Result FeatureCall(sl::Feature feature, const char* name, Args&&... args) {
     void* address = nullptr;
     if (!g_active || !g_api.feature_function) return sl::Result::eErrorInitNotCalled;
     const auto result = g_api.feature_function(feature, name, address);
     if (result != sl::Result::eOk || !address) return result == sl::Result::eOk ? sl::Result::eErrorFeatureMissing : result;
-    return reinterpret_cast<Fn*>(address)(std::forward<Args>(args)...);
+    return Settled(reinterpret_cast<Fn*>(address)(std::forward<Args>(args)...));
 }
 std::wstring g_plugin_dir;
 const wchar_t* g_plugin_paths[1] = {};
@@ -397,7 +409,7 @@ void SetConstants(const FrameConstants& c) {
     k.motionVectorsDilated = sl::Boolean::eFalse;
     k.motionVectorsJittered = sl::Boolean::eFalse;
     const sl::ViewportHandle viewport(kViewport);
-    if (g_api.set_constants(k, *g_token, viewport) == sl::Result::eOk) {
+    if (Settled(g_api.set_constants(k, *g_token, viewport)) == sl::Result::eOk) {
         g_constants = true;
     }
 }
@@ -426,7 +438,7 @@ const void* FrameToken() {
 }
 
 sl::Result Evaluate(sl::Feature feature, const sl::FrameToken& token, const sl::BaseStructure** inputs, uint32_t count, VkCommandBuffer cmd) {
-    return g_active ? g_api.evaluate(feature, token, inputs, count, cmd) : sl::Result::eErrorInitNotCalled;
+    return g_active ? Settled(g_api.evaluate(feature, token, inputs, count, cmd)) : sl::Result::eErrorInitNotCalled;
 }
 
 void FreeResources(sl::Feature feature) {
@@ -439,16 +451,16 @@ sl::Result Tag(const sl::ResourceTag* tags, uint32_t count, VkCommandBuffer cmd)
     if (!g_active || !g_token) {
         return sl::Result::eErrorInitNotCalled;
     }
-    return g_api.set_tag(*g_token, sl::ViewportHandle(kViewport), tags, count, cmd);
+    return Settled(g_api.set_tag(*g_token, sl::ViewportHandle(kViewport), tags, count, cmd));
 }
 
 sl::Result SetFeatureLoaded(sl::Feature feature, bool loaded) {
-    return g_active ? g_api.set_loaded(feature, loaded) : sl::Result::eErrorInitNotCalled;
+    return g_active ? Settled(g_api.set_loaded(feature, loaded)) : sl::Result::eErrorInitNotCalled;
 }
 
 bool DisableFrameGenFeature() {
     if (!g_active || !g_frame_gen) return false;
-    const sl::Result result = g_api.set_loaded(sl::kFeatureDLSS_G, false);
+    const sl::Result result = Settled(g_api.set_loaded(sl::kFeatureDLSS_G, false));
     g_frame_gen = false;
     return result == sl::Result::eOk;
 }
@@ -543,7 +555,7 @@ bool D3D12FrameGenTag(const D3D12FrameGenTags& t) {
         sl::ResourceTag(&ui, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, &full),
     };
     const uint32_t count = t.ui ? 4u : 3u;
-    const sl::Result r = g_api.set_tag(*g_token, sl::ViewportHandle(kViewport), tags, count, static_cast<sl::CommandBuffer*>(t.command_list));
+    const sl::Result r = Settled(g_api.set_tag(*g_token, sl::ViewportHandle(kViewport), tags, count, static_cast<sl::CommandBuffer*>(t.command_list)));
     static int logged = 0;
     if (r != sl::Result::eOk && logged++ < 4) {
         LogError("frame generation: DLSS Frame Generation (DirectX 12) input tags failed: {}", ResultName(r));
@@ -698,13 +710,13 @@ public:
             options_.ultraQualityPreset = preset;
         options_.useAutoExposure = DlssAutoExposure() ? sl::Boolean::eTrue : sl::Boolean::eFalse;
         const sl::ViewportHandle viewport(streamline::kViewport);
-        sl::Result result = slDLSSSetOptions(viewport, options_);
+        sl::Result result = Settled(slDLSSSetOptions(viewport, options_));
         if (result != sl::Result::eOk) {
             LogError("dlss (streamline): slDLSSSetOptions failed ({})", static_cast<int>(result));
             return false;
         }
         sl::DLSSOptimalSettings optimal{};
-        if (slDLSSGetOptimalSettings(options_, optimal) == sl::Result::eOk) {
+        if (Settled(slDLSSGetOptimalSettings(options_, optimal)) == sl::Result::eOk) {
             const bool inside = create.render.width >= optimal.renderWidthMin && create.render.width <= optimal.renderWidthMax &&
                                 create.render.height >= optimal.renderHeightMin && create.render.height <= optimal.renderHeightMax;
             LogInfo("dlss (streamline): SR {}x{} -> {}x{}, mode {}, model {} (preset {}), optimal render {}x{} (range {}x{} to {}x{}){}",
@@ -795,7 +807,7 @@ private:
         rr_options_.colorBuffersHDR = sl::Boolean::eTrue;
         rr_options_.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
         const sl::ViewportHandle viewport(streamline::kViewport);
-        const sl::Result result = slDLSSDSetOptions(viewport, rr_options_);
+        const sl::Result result = Settled(slDLSSDSetOptions(viewport, rr_options_));
         if (result != sl::Result::eOk) {
             LogError("dlss (streamline): slDLSSDSetOptions failed ({})", static_cast<int>(result));
             return false;

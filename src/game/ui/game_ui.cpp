@@ -18,6 +18,7 @@
 #include "engine/ui/text_layout.h"
 #include "game/game.h"
 #include "game/survival/survival_visions.h"
+#include "game/ui/forest_view.h"
 #include "game/ui/pc_settings.h"
 #include "game/ui/port_credits.h"
 #include "game/ui/prompt_hint.h"
@@ -87,6 +88,7 @@ GameUi* GameUi::Active() {
 
 bool GameUi::Init(Renderer& renderer, TextureManager& textures, Vfs& vfs) {
     renderer_ = &renderer;
+    textures_ = &textures;
     batch_ = std::make_unique<ui::UiBatch>();
     if (!batch_->Init(renderer, textures)) {
         LogError("ui: 2D pipeline setup failed");
@@ -296,6 +298,8 @@ void GameUi::QueueMenuInput(const MenuInput& input) {
     q.survival_promo |= input.survival_promo;
     q.held_dirs |= input.held_dirs;
     q.music |= input.music;
+    q.digits = AppendDigits(q.digits, input.digits);
+    q.forest_hold |= input.forest_hold;
     q.click |= input.click;
     q.pointer_held |= input.pointer_held;
     q.right_click |= input.right_click;
@@ -377,13 +381,28 @@ void GameUi::UpdateSubliminal(Game& game, float dt, bool paused) {
 void GameUi::ShowBootSplash(uint32_t texture, float seconds) {
     boot_splash_ = texture;
     boot_splash_time_ = seconds;
+    if (forest_ && texture != 0) forest_->Load(ForestView::Scene::Title);
+}
+
+void GameUi::SetForest(const std::filesystem::path& game_dir, uint32_t seed) {
+    if (!ready_) return;
+    forest_ = std::make_unique<ForestView>();
+    forest_->Init(*renderer_, *textures_);
+    forest_->SetGameDir(game_dir);
+    if (const char* hold = std::getenv("PT_FOREST_HOLD")) forest_->Hold(static_cast<float>(std::atof(hold)));
+    menu_.SetForest(forest_.get(), seed);
 }
 
 void GameUi::Update(Game& game, const InputState& input, float dt) {
     if (!ready_) {
         return;
     }
+    const bool splash_was = BootSplashShown();
     boot_splash_time_ = std::max(0.0f, boot_splash_time_ - std::min(dt, 0.1f));
+    if (forest_) {
+        if (splash_was && !BootSplashShown()) forest_->Release();
+        forest_->Update(dt);
+    }
     if (game.TakeSubtitleClear()) {
         ClearSubtitles();
     }
@@ -2479,6 +2498,10 @@ void GameUi::Record(gpu::CommandList& cmd, gpu::ImageViewHandle target, gpu::Ext
                               const glm::vec2 lo = canvas.origin;
                               const glm::vec2 hi = canvas.origin + glm::vec2(UiCanvas::kWidth, UiCanvas::kHeight) * canvas.scale;
                               const float alpha = std::clamp(boot_splash_time_ / 0.6f, 0.0f, 1.0f);
+                              if (forest_ && forest_->Ready()) {
+                                  forest_->DrawTitle(batch, canvas, alpha);
+                                  return;
+                              }
                               batch.Quad(lo, hi, glm::vec2(0.0f), glm::vec2(1.0f), glm::vec4(1.0f, 1.0f, 1.0f, alpha),
                                          ui::UiDrawParams::Plain(boot_splash_), ui::UiShade::Material, ui::UiBlend::Alpha);
                           }});

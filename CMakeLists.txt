@@ -40,7 +40,7 @@ list(FILTER PT_ENGINE_SOURCES EXCLUDE REGEX "src/engine/render/d3d12/backend/")
 # This build's version: raised here for each release. tools/ci/release.py --version sets it through the environment at build
 # time (cmake/version.cmake); PT_VERSION_OVERRIDE sets it for one build folder.
 set(PT_VERSION_OVERRIDE "" CACHE STRING "Version for this build folder instead of the one in CMakeLists.txt")
-set(PT_VERSION "1.1.8")
+set(PT_VERSION "1.1.9")
 if(PT_VERSION_OVERRIDE)
   set(PT_VERSION "${PT_VERSION_OVERRIDE}")
 endif()
@@ -586,6 +586,10 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/assets/concept")
   add_dependencies(pt pt_concept_scripts)
   add_dependencies(pt_release pt_concept_scripts)
 endif()
+# How the title picture's leaves move (src/game/ui/forest_view.h)
+add_custom_target(pt_forest ALL COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_SOURCE_DIR}/assets/forest" "$<TARGET_FILE_DIR:pt>/forest")
+add_dependencies(pt pt_forest)
+add_dependencies(pt_release pt_forest)
 # The port's data pack beside the game (src/engine/fs/data_pack.h): the bonus scene's files of assets/lisa_date packed by
 # tools/make_data_pack.py whenever one of them changes, or a tree without that folder takes the pack it ships (assets/extras.pak).
 # No loose copy of the folder goes beside the game; the one older builds left there is removed.

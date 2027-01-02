@@ -19,7 +19,7 @@ namespace pt::ui {
 
 enum class UiBlend : uint8_t { Alpha, Additive };
 
-enum class UiShade : uint32_t { Material = 0, Text = 1, Noise = 2, String = 3, Solid = 4, Border = 5 };
+enum class UiShade : uint32_t { Material = 0, Text = 1, Noise = 2, String = 3, Solid = 4, Border = 5, Forest = 6, ForestGhost = 7 };
 
 struct UiVertex {
     glm::vec2 position;
@@ -43,7 +43,7 @@ struct UiDrawParams {
 
 class UiBatch {
 public:
-    static constexpr uint32_t kMaxVertices = 65536;
+    static constexpr uint32_t kMaxVertices = 98304;
     static constexpr uint32_t kMaxDraws = 2048;
 
     bool Init(Renderer& renderer, TextureManager& textures);
@@ -94,6 +94,7 @@ private:
     bool coverage_ = false;
     uint32_t top_first_ = UINT32_MAX;
     bool uploaded_ = false;
+    bool full_logged_ = false;
     gpu::Format pipeline_format_ = gpu::Format::Undefined;
     std::vector<FrameData> frames_;
     std::vector<UiVertex> vertices_;

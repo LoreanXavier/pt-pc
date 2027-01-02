@@ -464,6 +464,8 @@ private:
     std::vector<PassMarkers> markers_;
     uint32_t marker_serial_ = 0;
     std::vector<Deferred> deferred_;
+    uint64_t deferred_bytes_ = 0;
+    static constexpr uint64_t kDeferredStagingLimit = 256ull << 20;
     std::vector<Garbage> garbage_;
     std::mutex mutex_;
     Format swapchain_format_ = Format::Undefined;

@@ -790,6 +790,7 @@ struct App {
     bool nr_crash_hold = false;
     int d3d12_crash_stage = 0;
     bool dlssg_crash_hold = false;
+    bool started_reduced = false;
     int nr_job_request = 0;
     bool nr_reshade_loaded = false;
     bool nr_marker_read = false;
@@ -2014,6 +2015,24 @@ pt::render::HdrLook HdrLookOf(const pt::AppSettings& s) {
     return look;
 }
 
+void ApplyGraphicsSettings(App& app);
+
+void FitSmallVideoMemory(App& app) {
+    constexpr double kSmallMb = 2200.0;
+    double used = 0.0, budget = 0.0;
+    app.renderer.Gpu().DeviceLocalUsage(used, budget);
+    budget /= 1048576.0;
+    if (app.settings.display.small_memory_checked || budget <= 0.0 || budget >= kSmallMb) return;
+    app.settings.display.small_memory_checked = true;
+    const bool untouched = pt::DetectGraphicsPreset(app.settings, false) == pt::GraphicsPreset::Original;
+    if (untouched) {
+        pt::ApplyGraphicsPreset(app.settings, pt::GraphicsPreset::Low, false);
+        ApplyGraphicsSettings(app);
+    }
+    pt::LogInfo("graphics: {:.0f} MB of video memory for the game: {}", budget, untouched ? "the Low preset is set for this first start" : "the player's own settings stay");
+    if (!app.settings_path.empty()) pt::SaveAppSettings(app.settings_path, app.settings);
+}
+
 void ApplyGraphicsSettings(App& app) {
     const auto& g=app.settings.graphics;
     app.scene.graphics=g;
@@ -2044,6 +2063,7 @@ void ApplyGraphicsSettings(App& app) {
         static std::string last;
         if(text!=last){last=text;pt::LogInfo("graphics: {}",text);}
     }
+    app.textures.SetReduced(g.texture_detail==0);
     app.scene.toggles.occlusion=g.ambient_occlusion;
     app.scene.toggles.local_reflections=g.reflections || app.scene.raytracing.reflections;
     app.scene.toggles.bloom=g.bloom;
@@ -3102,7 +3122,7 @@ public:
             extras.rows.push_back(std::move(photo));
             extras.rows.push_back(Row(kThirdPerson, "pc_third_person", OffOn(), game_.ThirdPerson() ? 1 : 0, "pc_note_third_person"));
             extras.rows.push_back(Row(kVhs, "pc_vhs", OffOn(), app_.settings.extras.vhs ? 1 : 0, "pc_note_vhs"));
-            if (game_.GamePlus() || game_.GameFinished()) {
+            if (PT_GAMEPLUS || game_.GamePlus() || game_.GameFinished()) {
                 extras.rows.push_back(Row(kGamePlus, "pc_game_plus", OffOn(), app_.settings.game.game_plus ? 1 : 0, "pc_note_game_plus"));
             }
             auto ng_state = Row(kNgPlusState, "pc_ng_plus_state", {ng_finished ? std::string("pc_ng_plus_finished") : ng_run}, 0,
@@ -6589,7 +6609,8 @@ private:
         pt::game::PcSettingSection textures{"pc_section_textures",0,{}};
         auto anisotropy=Row(kAnisotropy,"pc_anisotropy",{"pc_off","2x","4x","8x","16x"},g.anisotropy>=16?4:g.anisotropy>=8?3:g.anisotropy>=4?2:g.anisotropy>=2?1:0,"pc_note_anisotropy");
         anisotropy.wrap=false;textures.rows.push_back(std::move(anisotropy));
-        textures.rows.push_back(Row(kTextureDetail,"pc_texture_detail",{"pc_detail_reduced","pc_preset_original","pc_detail_fine"},g.texture_detail,"pc_note_texture_detail"));
+        textures.rows.push_back(Row(kTextureDetail,"pc_texture_detail",{"pc_detail_reduced","pc_preset_original","pc_detail_fine"},g.texture_detail,
+            app_.started_reduced && g.texture_detail>0?"pc_note_restart":"pc_note_texture_detail"));
         return {std::move(textures)};
     }
 
@@ -7198,6 +7219,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
     pt::LogInfo("startup: game UI");
     const bool ui_ready = ui.Init(app.renderer, app.textures, vfs);
     ui.SetSurvivalVisionDirectory(pt::os::PathToUtf8(SurvivalVisionDirectory()));
+    if (!options.vr) ui.SetForest(options.game_dir, options.seed);
     static constexpr const char* kDiscordClientId = "1577628379216355358";
     const char* discord_id_env = std::getenv("PT_DISCORD_CLIENT_ID");
     const std::string discord_id = discord_id_env && *discord_id_env ? discord_id_env : kDiscordClientId;
@@ -7207,7 +7229,7 @@ int RunGame(App& app, pt::Vfs& vfs) {
     float boot_splash_seconds = 0.0f;
     uint32_t boot_splash_texture = pt::TextureManager::kWhite;
     const bool shader_screen_wanted = ui_ready && app.window && options.input_script.empty() && app.renderer.Context().pipeline_cache_cold;
-    if (ui_ready && app.window && options.input_script.empty()) {
+    if (ui_ready && ((app.window && options.input_script.empty()) || std::getenv("PT_TITLE_PICTURE"))) {
         const uint32_t splash = app.textures.LoadImageFile(options.game_dir / "sce_sys" / "pic1.png", "boot_splash");
         if (splash != pt::TextureManager::kWhite) {
             boot_splash_seconds = 4.0f;
@@ -10743,6 +10765,8 @@ int main(int argc, char** argv) {
         app.renderer.Context().CheckDeviceLost(VK_ERROR_DEVICE_LOST, "PT_TEST_CRASH");
     }
     if (renderer_ready) pt::LogInfo("startup: texture manager and scene renderer");
+    if (renderer_ready) FitSmallVideoMemory(app);
+    app.started_reduced = app.settings.graphics.texture_detail == 0;
     if (renderer_ready && app.textures.Init(app.renderer.Gpu()) && app.scene.Init(app.renderer, app.textures)) {
         pt::LogInfo("startup: scene renderer ready");
         app.textures.SetAnisotropy(AnisotropyFromApp(app.settings));

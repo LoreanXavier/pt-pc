@@ -1,11 +1,11 @@
-# a fresh profile (no finished game): the PC settings' Extras tab has no Game+ row
+# a fresh profile (no finished game): the PC settings' Extras tab has the Game+ row, off, and no tier shows
 sui menu pc
 swait 60
 sexpect menu 1
 sui menukey tabprev
 swait 40
 sexpect pcvalue pc_third_person 0
-sexpect pcabsent pc_game_plus
+sexpect pcvalue pc_game_plus 0
 sexpect gameplustier 0
 sui menukey back
 swait 60

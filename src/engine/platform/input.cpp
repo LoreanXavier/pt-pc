@@ -579,6 +579,7 @@ void MergeFrameButtons(InputState& pending, const InputState& polled) {
     pending.survival_pressed |= polled.survival_pressed;
     pending.survival_held = polled.survival_held | (pending.survival_pressed & kSurvivalFire);
     pending.menu_keys_pressed |= polled.menu_keys_pressed;
+    pending.typed_digits = AppendDigits(pending.typed_digits, polled.typed_digits);
     pending.capture_pose_pressed |= polled.capture_pose_pressed;
     pending.support_pressed |= polled.support_pressed;
     pending.raw_pressed |= polled.raw_pressed;
@@ -595,6 +596,7 @@ void SpendTickInput(InputState& pending) {
     pending.click = pending.right_click = pending.house_pressed = false;
     pending.wheel = 0.0f;
     pending.menu_keys_pressed = 0;
+    pending.typed_digits = 0;
     pending.music_pressed = 0;
     pending.survival_pressed = 0;
     pending.support_pressed = false;
@@ -888,6 +890,9 @@ void InputDevice::ProcessEvent(const SDL_Event& event) {
         last_from_gamepad_ = false;
         key_pressed_since_poll_ = true;
         if (event.key.scancode == SDL_SCANCODE_F9) capture_pose_edge_ = true;
+        for (const SDL_Scancode first : {SDL_SCANCODE_1, SDL_SCANCODE_KP_1})
+            if (event.key.scancode >= first && event.key.scancode <= first + 9)
+                typed_digits_ = AppendDigits(typed_digits_, static_cast<uint32_t>(event.key.scancode - first + 1) % 10u + 1u);
         UsePrompts(PromptStyle{}, 0);
         for (const KeyBinding& binding : MutableBindings()) {
             if (binding.scancode == 0 || binding.scancode != event.key.scancode) {
@@ -1147,6 +1152,7 @@ InputState InputDevice::Poll(bool keyboard_free, MouseUse mouse, bool pads_free)
     }
     state.menu_keys_pressed = menu_keys & ~previous_menu_keys_;
     if (!(state.menu_keys_pressed & kMenuKeyTabNext)) state.menu_keys_pressed &= ~kMenuKeyFromE;
+    state.typed_digits = std::exchange(typed_digits_, 0u);
     previous_menu_keys_ = menu_keys;
     state.capture_pose_pressed = capture_pose_edge_;
 #ifdef _WIN32

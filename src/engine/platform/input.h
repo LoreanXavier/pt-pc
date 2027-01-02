@@ -107,6 +107,12 @@ inline constexpr uint32_t kMusicPressForward = 2;
 inline constexpr uint32_t kMusicPressRestart = 4;
 inline constexpr uint32_t kMusicPressLoop = 8;
 
+inline uint32_t AppendDigits(uint32_t typed, uint32_t more) {
+    for (int shift = 28; shift >= 0; shift -= 4)
+        if (const uint32_t digit = more >> shift & 15u) typed = typed << 4 | digit;
+    return typed;
+}
+
 struct KeyBinding {
     KeyAction action;
     uint16_t scancode;
@@ -166,6 +172,7 @@ struct InputState {
     bool date_skip_pressed = false;
     uint32_t music_pressed = 0;
     uint32_t menu_keys_pressed = 0;
+    uint32_t typed_digits = 0;
     bool support_pressed = false;
     bool capture_pose_pressed = false;
     uint32_t survival_held = 0;
@@ -348,6 +355,7 @@ private:
     float wheel_ = 0.0f;
     bool settings_edge_ = false;
     bool any_edge_ = false;
+    uint32_t typed_digits_ = 0;
     bool last_from_gamepad_ = false;
     std::vector<bool> injected_keys_;
     uint32_t injected_mouse_ = 0;

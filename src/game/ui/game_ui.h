@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <span>
@@ -36,6 +37,7 @@ namespace pt::game {
 
 class Game;
 class LisaDate;
+class ForestView;
 
 class GameUi {
 public:
@@ -63,6 +65,7 @@ public:
     void SetSurvivalVisionDirectory(std::string utf8_path) { vision_dir_ = std::move(utf8_path); }
     void Update(Game& game, const InputState& input, float dt);
     void ShowBootSplash(uint32_t texture, float seconds);
+    void SetForest(const std::filesystem::path& game_dir, uint32_t seed);
     bool BootSplashShown() const { return boot_splash_ != 0 && boot_splash_time_ > 0.0f; }
     void SetShaderScreen(std::string note) { shader_screen_ = std::move(note); }
     bool ShaderScreenShown() const { return !shader_screen_.empty(); }
@@ -162,6 +165,7 @@ private:
     void UpdateSupport(Game& game, const InputState& input, MenuInput& menu_input);
 
     Renderer* renderer_ = nullptr;
+    TextureManager* textures_ = nullptr;
     std::unique_ptr<ui::UiBatch> batch_;
     UiAssets assets_;
     SubtitlePlayer subtitles_;
@@ -171,6 +175,7 @@ private:
     SaveIcon save_icon_;
     uint32_t boot_splash_ = 0;
     float boot_splash_time_ = 0.0f;
+    std::unique_ptr<ForestView> forest_;
     std::string shader_screen_;
     dialog::Nav save_nav_;
     bool save_nav_open_ = false;

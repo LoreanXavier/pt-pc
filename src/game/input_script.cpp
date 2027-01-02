@@ -133,7 +133,8 @@ void InputScript::Apply(uint64_t frame, Game& game, InputState& input) {
         }
     }
     if (burst_left_ > 0) {
-        game.RequestScreenshot(std::format("{}-{:02d}.png", burst_prefix_, burst_index_++));
+        const bool jpeg = burst_prefix_.ends_with(".jpg");
+        game.RequestScreenshot(std::format("{}-{:02d}.{}", burst_prefix_.substr(0, burst_prefix_.size() - (jpeg ? 4 : 0)), burst_index_++, jpeg ? "jpg" : "png"));
         --burst_left_;
     }
     if (hold_until_ > 0 && !hold_done_ && game.Controller().Step() >= 15) {
@@ -1187,8 +1188,13 @@ void InputScript::PadCommand(const std::string& op, const std::vector<std::strin
     }
 }
 
-bool InputScript::KeyCommand(const std::string& op, const std::vector<std::string>& words, const std::vector<float>& args, uint64_t frame) {
-    const std::string name = words.empty() ? std::string() : words.front();
+bool InputScript::KeyCommand(const std::string& op, const std::vector<std::string>& words, const std::vector<float>& given, uint64_t frame) {
+    std::vector<float> args = given;
+    std::string name = words.empty() ? std::string() : words.front();
+    if (words.empty() && !args.empty() && args.front() >= 0.0f && args.front() <= 9.0f) {
+        name = std::to_string(static_cast<int>(args.front()));
+        args.erase(args.begin());
+    }
     const bool mouse = op == "mbutton" || op == "mtap" || op == "mquick";
     const uint32_t code = mouse ? MouseButtonFromName(name) : ScancodeFromName(name);
     if (!device_ || code == 0) {

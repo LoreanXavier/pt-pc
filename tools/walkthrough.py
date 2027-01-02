@@ -2229,15 +2229,15 @@ SCENARIOS = {
             r"input script: \d+ expectations, 0 failed",
         ],
     },
-    # the Game+ setting (pt.ini [game] game_plus, the Extras row): the row is not there before the first finish
-    "gameplus_row_hidden": {
+    # the Game+ setting (pt.ini [game] game_plus, the Extras row): there before the first finish too, off
+    "gameplus_row_fresh": {
         "pad": True,
         "start_floor": "f010",
         "frames": 1500,
-        "route": ["start", "gameplus_row_hidden"],
+        "route": ["start", "gameplus_row_fresh"],
         "expect": [
             r"expect ok frame \d+: PC setting pc_third_person = 0",
-            r"expect ok frame \d+: PC setting pc_game_plus absent",
+            r"expect ok frame \d+: PC setting pc_game_plus = 0",
             r"input script: \d+ expectations, 0 failed",
         ],
     },

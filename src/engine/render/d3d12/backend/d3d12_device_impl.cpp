@@ -636,10 +636,21 @@ void DeviceImpl::LogPassMarkers() {
 }
 
 bool DeviceImpl::NewFrame(Frame& frame, const wchar_t* name) {
-    if (FAILED(bridge_.Get()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.allocator))) ||
-        FAILED(bridge_.Get()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frame.allocator.Get(), nullptr, IID_PPV_ARGS(&frame.list)))) {
+    static int test_left = [] {
+        const char* v = std::getenv("PT_D3D12_TEST_NO_LISTS");
+        return v ? std::max(std::atoi(v), 0) : -1;
+    }();
+    HRESULT hr = test_left == 0 ? E_OUTOFMEMORY : bridge_.Get()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frame.allocator));
+    if (SUCCEEDED(hr)) {
+        hr = bridge_.Get()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frame.allocator.Get(), nullptr, IID_PPV_ARGS(&frame.list));
+    }
+    if (FAILED(hr)) {
+        static int logged = 0;
+        if (logged++ < 4) LogWarn("d3d12 backend: no new command list: {:#010x}", static_cast<uint32_t>(hr));
+        frame = Frame{};
         return false;
     }
+    if (test_left > 0) --test_left;
     frame.list->SetName(name);
     frame.list->Close();
     frame.recorder = std::make_unique<CommandListImpl>(*this, frame.list.Get());
@@ -869,6 +880,14 @@ void DeviceImpl::Submit(const std::function<void(CommandList&)>& record) {
         }
     }
     if (!frame.allocator && !NewFrame(frame, L"pt one-time list")) {
+        ReapDeferred(true);
+        std::lock_guard lock(mutex_);
+        if (!spare_.empty()) {
+            frame = std::move(spare_.back());
+            spare_.pop_back();
+        }
+    }
+    if (!frame.allocator) {
         LogError("d3d12 backend: no command list for a submission");
         return;
     }
@@ -884,10 +903,26 @@ void DeviceImpl::Submit(const std::function<void(CommandList&)>& record) {
 }
 
 void DeviceImpl::SubmitDeferred(const std::function<void(CommandList&)>& record, BufferResource staging) {
+    ReapDeferred(false);
+    while (!deferred_.empty() && deferred_bytes_ + staging.size > kDeferredStagingLimit) {
+        WaitValue(deferred_.front().value);
+        ReapDeferred(false);
+    }
     Deferred d;
-    if (!NewFrame(d.frame, L"pt deferred list")) {
-        LogError("d3d12 backend: no command list for a deferred submission");
-        return;
+    const auto take_spare = [&] {
+        std::lock_guard lock(mutex_);
+        if (spare_.empty()) return false;
+        d.frame = std::move(spare_.back());
+        spare_.pop_back();
+        return true;
+    };
+    if (!take_spare() && !NewFrame(d.frame, L"pt deferred list")) {
+        ReapDeferred(true);
+        if (!take_spare()) {
+            LogError("d3d12 backend: no command list for a deferred submission");
+            DestroyBuffer(staging);
+            return;
+        }
     }
     d.frame.allocator->Reset();
     d.frame.list->Reset(d.frame.allocator.Get(), nullptr);
@@ -895,8 +930,8 @@ void DeviceImpl::SubmitDeferred(const std::function<void(CommandList&)>& record,
     record(*d.frame.recorder);
     d.value = Execute(d.frame);
     d.staging = staging;
+    deferred_bytes_ += staging.size;
     deferred_.push_back(std::move(d));
-    ReapDeferred(false);
 }
 
 void DeviceImpl::ReapDeferred(bool wait) {
@@ -906,7 +941,10 @@ void DeviceImpl::ReapDeferred(bool wait) {
             WaitValue(d.value);
         }
         if (!fence_ || fence_->GetCompletedValue() >= d.value) {
+            deferred_bytes_ -= std::min<uint64_t>(deferred_bytes_, d.staging.size);
             DestroyBuffer(d.staging);
+            std::lock_guard lock(mutex_);
+            if (spare_.size() < 32) spare_.push_back(std::move(d.frame));
         } else {
             keep.push_back(std::move(d));
         }
